@@ -614,6 +614,99 @@ class PlaybackStatsDatabase private constructor(context: Context) :
         )
     }
 
+    fun getRecentlyPlayedTrackIds(
+        userId: String? = null,
+        hours: Int = 8,
+        limit: Int = 250
+    ): Set<String> {
+        val since = System.currentTimeMillis() - (hours.coerceAtLeast(1) * 3600L * 1000L)
+        val result = LinkedHashSet<String>()
+        try {
+            val db = readableDatabase
+            val sql = if (!userId.isNullOrBlank()) {
+                "SELECT DISTINCT track_id FROM playback_events WHERE timestamp >= ? AND user_id = ? ORDER BY timestamp DESC LIMIT ?"
+            } else {
+                "SELECT DISTINCT track_id FROM playback_events WHERE timestamp >= ? ORDER BY timestamp DESC LIMIT ?"
+            }
+            val args = if (!userId.isNullOrBlank()) {
+                arrayOf(since.toString(), userId, limit.toString())
+            } else {
+                arrayOf(since.toString(), limit.toString())
+            }
+            db.rawQuery(sql, args).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val tid = cursor.getString(0)
+                    if (!tid.isNullOrBlank()) result.add(tid)
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("ShuffleUtils", "getRecentlyPlayedTrackIds failed: ${e.message}")
+        }
+        return result
+    }
+
+    fun getTrackLastPlayedMap(
+        userId: String? = null,
+        days: Int = 30
+    ): Map<String, Long> {
+        val since = System.currentTimeMillis() - (days.coerceAtLeast(1) * 24L * 3600L * 1000L)
+        val result = HashMap<String, Long>()
+        try {
+            val db = readableDatabase
+            val sql = if (!userId.isNullOrBlank()) {
+                "SELECT track_id, MAX(timestamp) FROM playback_events WHERE timestamp >= ? AND user_id = ? GROUP BY track_id"
+            } else {
+                "SELECT track_id, MAX(timestamp) FROM playback_events WHERE timestamp >= ? GROUP BY track_id"
+            }
+            val args = if (!userId.isNullOrBlank()) {
+                arrayOf(since.toString(), userId)
+            } else {
+                arrayOf(since.toString())
+            }
+            db.rawQuery(sql, args).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val tid = cursor.getString(0)
+                    val ts = cursor.getLong(1)
+                    if (!tid.isNullOrBlank() && ts > 0L) result[tid] = ts
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("ShuffleUtils", "getTrackLastPlayedMap failed: ${e.message}")
+        }
+        return result
+    }
+
+    fun getRecentlySkippedTrackIds(
+        userId: String? = null,
+        hours: Int = 24,
+        limit: Int = 100
+    ): Set<String> {
+        val since = System.currentTimeMillis() - (hours.coerceAtLeast(1) * 3600L * 1000L)
+        val result = LinkedHashSet<String>()
+        try {
+            val db = readableDatabase
+            val sql = if (!userId.isNullOrBlank()) {
+                "SELECT DISTINCT track_id FROM playback_events WHERE timestamp >= ? AND user_id = ? AND is_completed = 0 AND listened_ms < 20000 ORDER BY timestamp DESC LIMIT ?"
+            } else {
+                "SELECT DISTINCT track_id FROM playback_events WHERE timestamp >= ? AND is_completed = 0 AND listened_ms < 20000 ORDER BY timestamp DESC LIMIT ?"
+            }
+            val args = if (!userId.isNullOrBlank()) {
+                arrayOf(since.toString(), userId, limit.toString())
+            } else {
+                arrayOf(since.toString(), limit.toString())
+            }
+            db.rawQuery(sql, args).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val tid = cursor.getString(0)
+                    if (!tid.isNullOrBlank()) result.add(tid)
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("ShuffleUtils", "getRecentlySkippedTrackIds failed: ${e.message}")
+        }
+        return result
+    }
+
     private fun calculateSinceTimestamp(period: String, nowMs: Long): Long {
         val cal = Calendar.getInstance()
         cal.timeInMillis = nowMs

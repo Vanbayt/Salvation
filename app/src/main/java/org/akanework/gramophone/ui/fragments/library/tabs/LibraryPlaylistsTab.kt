@@ -1,5 +1,8 @@
 package org.akanework.gramophone.ui.fragments.library.tabs
 
+import org.akanework.gramophone.ui.components.motion.ExpressiveButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveTextButton
+
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,6 +10,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.components.motion.rememberStableKeys
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -145,10 +151,11 @@ fun LibraryPlaylistsTab(
         loadPlaylists()
     }
 
-    val filteredPlaylists = remember(playlists, searchQuery) {
-        if (searchQuery.isBlank()) playlists
+    val filteredPlaylists = remember(playlists.size, searchQuery, playlists.firstOrNull()?.id) {
+        if (searchQuery.isBlank()) playlists.toList()
         else playlists.filter { it.title.contains(searchQuery, ignoreCase = true) }
     }
+    val playlistKeys = rememberStableKeys(filteredPlaylists) { it.id }
 
     val pullToRefreshState = rememberPullToRefreshState()
 
@@ -208,7 +215,7 @@ fun LibraryPlaylistsTab(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { showCreateDialog = true },
+                                .expressiveClickable(pressedScale = 0.95f) { showCreateDialog = true },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
@@ -251,14 +258,19 @@ fun LibraryPlaylistsTab(
 
                     itemsIndexed(
                         items = filteredPlaylists,
-                        key = { index, playlist -> "playlist_grid_${playlist.id}_$index" },
+                        key = { index, _ -> "playlist_grid_${playlistKeys[index]}" },
                         contentType = { _, _ -> "playlist_grid_item" }
-                    ) { index, playlist ->
+                    ) { _, playlist ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = SalvationMotion.fastEffectsFloat(),
+                                    placementSpec = SalvationMotion.defaultSpatialIntOffset(),
+                                    fadeOutSpec = SalvationMotion.fastEffectsFloat()
+                                )
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable {
+                                .expressiveClickable(pressedScale = 0.95f) {
                                     val fragment = ComposeContainerFragment.newInstance(playlist)
                                     activity?.startFragment(fragment)
                                 },
@@ -377,11 +389,11 @@ fun LibraryPlaylistsTab(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            TextButton(onClick = { showCreateDialog = false }) {
+                            ExpressiveTextButton(onClick = { showCreateDialog = false }) {
                                 Text("Отмена")
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Button(
+                            ExpressiveButton(
                                 enabled = newPlaylistName.isNotBlank() && !isCreating,
                                 onClick = {
                                     isCreating = true

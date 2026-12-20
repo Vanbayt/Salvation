@@ -3,47 +3,98 @@ package org.akanework.gramophone.logic.utils
 import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import org.akanework.gramophone.logic.api.TrackAudioFeature
 import org.akanework.gramophone.logic.stats.AffinityProfile
 import org.akanework.gramophone.logic.stats.PlaybackStatsDatabase
 import org.akanework.gramophone.logic.stats.StatsTracker
 import java.security.SecureRandom
-import java.util.Collections
+import kotlin.math.abs
+import kotlin.math.ln
 
 /**
- * Spotify-Grade Smart Shuffle Engine with User Listening Affinity & History Cache.
- *
- * Implements:
- * 1. Listening Affinity awareness (priors tracks and artists recently played on repeat)
- * 2. Gradient interleaving with discovery catalogue (smooth variety without repetition)
- * 3. Multi-run history caching to eliminate strict position and pair matches across shuffles
- * 4. Anti-clustering artist and album dispersion
- * 5. Full restoration of the original queue when shuffle mode is toggled off
+ * Dual-mode Shuffle Engine:
+ * 1. Standard Shuffle (`affinityProfile == null`):
+ *    Fair uniform dispersion across the whole collection using normalized primary-artist/album
+ *    bucketing with jittered uniform spacing, soft 8-hour recently-played cooldown, and
+ *    sliding-window artist/album anti-clustering.
+ * 2. My Mix (`affinityProfile != null`):
+ *    Smooth Efraimidis-Spirakis weighted random ordering biased gently toward user affinity,
+ *    with skip penalties, 8-hour recency damping, and sliding-window dispersion.
+ * 3. Zero-stutter queue updates:
+ *    Preserves the active playing MediaItem and splices surrounding items via
+ *    `removeMediaItems` / `addMediaItems` without re-opening the active stream.
  */
 object ShuffleUtils {
 
     private val secureRandom = SecureRandom()
-    private const val MAX_HISTORY_PER_COLLECTION = 5
+    private const val MAX_HISTORY_PER_COLLECTION = 6
     private const val AFFINITY_CACHE_TTL_MS = 60 * 1000L
+    private const val RECENT_COOLDOWN_CACHE_TTL_MS = 30 * 1000L
 
-    // In-memory cache of past shuffle orders (CollectionKey -> list of track ID sequences)
+    private val featRegex = Regex("""(?i)\s*[\(\[]?\s*(feat\.?|ft\.?|featuring)\b.*$""")
+    private val artistSplitRegex = Regex("""\s*(?:;|,|&|/|\s+x\s+|\s+vs\.?\s+)\s*""", RegexOption.IGNORE_CASE)
+    private val albumEditionRegex = Regex("""(?i)\s*[\(\[]\s*(?:\d{4}\s*)?(?:remaster(?:ed)?|deluxe|expanded|anniversary|collector'?s|special|bonus|mono|stereo)[^\)\]]*[\)\]]""")
+    private val titleSuffixParenRegex = Regex("""(?i)\s*[\(\[]\s*(?:\d{4}\s*)?(?:remaster(?:ed)?|live(?:\s+at|\s+in|\s+from|\s+on|\s+@)?|acoustic|unplugged|demo|radio\s+edit|single\s+version|album\s+version|explicit|clean|bonus\s+track|deluxe|instrumental|karaoke|mono|stereo|feat\.?|ft\.?|featuring)[^\)\]]*[\)\]]""")
+    private val titleDashSuffixRegex = Regex("""(?i)\s*[-–—]\s*(?:\d{4}\s*)?(?:remaster(?:ed)?|live(?:\s+at|\s+in|\s+from|\s+on)?|acoustic|unplugged|demo|radio\s+edit|single\s+version|album\s+version|mono|stereo).*$""")
+    private val whitespaceRegex = Regex("""\s+""")
+
     private val shuffleHistoryCache = object : LinkedHashMap<String, ArrayDeque<List<String>>>(20, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArrayDeque<List<String>>>?): Boolean {
             return size > 30
         }
     }
 
-    // Cached original (unshuffled) queue for seamless restoration
     @Volatile
     private var originalQueue: List<MediaItem>? = null
 
-    // In-memory cached AffinityProfile (hot tracks and artists on repeat)
     @Volatile
     private var cachedAffinityProfile: Pair<Long, AffinityProfile>? = null
 
-    /**
-     * Retrieves recent user affinity profile (hot tracks & artists) from local stats DB.
-     * Caches in RAM for 1 minute for zero-latency queries while staying responsive to updates.
-     */
+    @Volatile
+    private var cachedRecentlyPlayed: Pair<Long, Set<String>>? = null
+
+    @Volatile
+    private var cachedLastPlayedMap: Pair<Long, Map<String, Long>>? = null
+
+    private fun logInfo(msg: String) {
+        try {
+            android.util.Log.i("ShuffleUtils", msg)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun logWarn(msg: String) {
+        try {
+            android.util.Log.w("ShuffleUtils", msg)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun extractPrimaryArtist(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val withoutFeat = featRegex.replace(trimmed, "").trim()
+        val first = artistSplitRegex.split(withoutFeat).firstOrNull()?.trim().orEmpty()
+        return whitespaceRegex.replace(first.ifEmpty { trimmed }, " ").lowercase()
+    }
+
+    fun normalizeAlbumKey(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val stripped = albumEditionRegex.replace(trimmed, "").trim()
+        return whitespaceRegex.replace(stripped.ifEmpty { trimmed }, " ").lowercase()
+    }
+
+    fun normalizeTitleKey(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        var stripped = featRegex.replace(trimmed, "")
+        stripped = titleSuffixParenRegex.replace(stripped, "")
+        stripped = titleDashSuffixRegex.replace(stripped, "")
+        stripped = whitespaceRegex.replace(stripped.trim(), " ").lowercase()
+        return stripped.ifEmpty { whitespaceRegex.replace(trimmed, " ").lowercase() }
+    }
+
     fun getAffinityProfile(context: Context?): AffinityProfile {
         if (context == null) return AffinityProfile()
         val now = System.currentTimeMillis()
@@ -56,24 +107,55 @@ object ShuffleUtils {
             val userId = StatsTracker.getUserId(context)
             val profile = PlaybackStatsDatabase.getInstance(context).getRecentAffinityProfile(userId, days = 14)
             cachedAffinityProfile = now to profile
-            android.util.Log.i("ShuffleUtils", "getAffinityProfile: loaded ${profile.megaRepeatTrackIds.size} mega-repeats, ${profile.hotTrackIds.size} hot tracks, ${profile.hotArtists.size} hot artists, ${profile.hotAlbums.size} hot albums")
             profile
-        } catch (e: Exception) {
-            android.util.Log.e("ShuffleUtils", "getAffinityProfile error: ${e.message}", e)
+        } catch (e: Throwable) {
+            logWarn("getAffinityProfile error: ${e.message}")
             AffinityProfile()
         }
     }
 
-    /**
-     * Checks whether Smart Shuffle has active listening affinity data (mega-repeats, hot tracks/artists).
-     */
+    fun getRecentlyPlayedIds(context: Context?, hours: Int = 8): Set<String> {
+        if (context == null) return emptySet()
+        val now = System.currentTimeMillis()
+        cachedRecentlyPlayed?.let { (ts, ids) ->
+            if (now - ts < RECENT_COOLDOWN_CACHE_TTL_MS) {
+                return ids
+            }
+        }
+        return try {
+            val userId = StatsTracker.getUserId(context)
+            val ids = PlaybackStatsDatabase.getInstance(context).getRecentlyPlayedTrackIds(userId, hours = hours)
+            cachedRecentlyPlayed = now to ids
+            ids
+        } catch (e: Throwable) {
+            logWarn("getRecentlyPlayedIds error: ${e.message}")
+            emptySet()
+        }
+    }
+
+    fun getLastPlayedMap(context: Context?, days: Int = 30): Map<String, Long> {
+        if (context == null) return emptyMap()
+        val now = System.currentTimeMillis()
+        cachedLastPlayedMap?.let { (ts, map) ->
+            if (now - ts < RECENT_COOLDOWN_CACHE_TTL_MS) {
+                return map
+            }
+        }
+        return try {
+            val userId = StatsTracker.getUserId(context)
+            val map = PlaybackStatsDatabase.getInstance(context).getTrackLastPlayedMap(userId, days = days)
+            cachedLastPlayedMap = now to map
+            map
+        } catch (e: Throwable) {
+            logWarn("getLastPlayedMap error: ${e.message}")
+            emptyMap()
+        }
+    }
+
     fun isSmartShuffleActive(context: Context?): Boolean {
         return getAffinityProfile(context).isSmart
     }
 
-    /**
-     * Smart Shuffle with Spotify-grade artist/album dispersion, listening affinity, and history caching.
-     */
     fun <T> smartShuffle(
         items: List<T>,
         getArtist: (T) -> String,
@@ -81,375 +163,397 @@ object ShuffleUtils {
         getId: (T) -> String = { it.hashCode().toString() },
         getTitle: (T) -> String = { "" },
         collectionKey: String? = null,
-        affinityProfile: AffinityProfile? = null
+        affinityProfile: AffinityProfile? = null,
+        recentlyPlayedIds: Set<String> = emptySet(),
+        lastPlayedMsMap: Map<String, Long> = emptyMap(),
+        audioFeatures: Map<String, TrackAudioFeature> = emptyMap()
     ): List<T> {
-        if (items.size <= 2) {
-            return if (items.size == 2 && secureRandom.nextBoolean()) items.reversed() else items
+        if (items.size <= 1) return items.toList()
+        if (items.size == 2) {
+            return if (secureRandom.nextBoolean()) items.reversed() else items.toList()
         }
 
         val total = items.size
+        val effectiveKey = resolveCollectionKey(items, getId, collectionKey)
 
-        // 1. Compute or resolve collection key for history tracking
-        val effectiveKey = collectionKey?.ifBlank { null } ?: run {
-            if (total > 20) {
-                val p0 = getId(items[0])
-                val p1 = getId(items[total / 4])
-                val p2 = getId(items[total / 2])
-                val p3 = getId(items[3 * total / 4])
-                val p4 = getId(items[total - 1])
-                "${total}_${p0}_${p1}_${p2}_${p3}_${p4}"
-            } else {
-                "${total}_" + items.joinToString("_") { getId(it) }
-            }
+        val pastFirstTracks: Set<String>
+        val lastOrder: List<String>?
+        synchronized(shuffleHistoryCache) {
+            val history = shuffleHistoryCache.getOrPut(effectiveKey) { ArrayDeque(MAX_HISTORY_PER_COLLECTION) }
+            pastFirstTracks = history.takeLast(4).mapNotNull { it.firstOrNull() }.toSet()
+            lastOrder = history.lastOrNull()
         }
 
-        // 2. Fetch history constraints for this collection
-        val history = synchronized(shuffleHistoryCache) {
-            shuffleHistoryCache.getOrPut(effectiveKey) { ArrayDeque(MAX_HISTORY_PER_COLLECTION) }
-        }
+        val activeAffinity = affinityProfile
+        val useWeightedMix = activeAffinity != null && (
+            activeAffinity.megaRepeatTrackIds.isNotEmpty() ||
+                activeAffinity.hotTrackIds.isNotEmpty() ||
+                activeAffinity.hotArtists.isNotEmpty() ||
+                activeAffinity.hotAlbums.isNotEmpty() ||
+                activeAffinity.penalizedTrackIds.isNotEmpty()
+            )
 
-        val pastFirstTracks = synchronized(shuffleHistoryCache) {
-            history.takeLast(3).mapNotNull { it.firstOrNull() }.toSet()
-        }
-        val pastBigrams = mutableSetOf<Pair<String, String>>()
-        val pastTopQuartile = mutableSetOf<String>()
-        val lastOrder = synchronized(shuffleHistoryCache) { history.lastOrNull() }
-
-        if (lastOrder != null) {
-            for (i in 0 until lastOrder.size) {
-                val tid = lastOrder[i]
-                if (i < lastOrder.size - 1) {
-                    pastBigrams.add(tid to lastOrder[i + 1])
-                }
-                if (i < total / 5) {
-                    pastTopQuartile.add(tid)
-                }
-            }
-        }
-
-        // 3. Affinity Partitioning: Separate into Mega (real repeats), Hot (recent favorites), Similar (hot artists & albums), and Discovery (rest)
-        val hasAffinity = affinityProfile != null && (
-            affinityProfile.megaRepeatTrackIds.isNotEmpty() ||
-            affinityProfile.hotTrackIds.isNotEmpty() ||
-            affinityProfile.hotArtists.isNotEmpty() ||
-            affinityProfile.hotAlbums.isNotEmpty()
-        )
-        var poolMegaCount = 0
-        var poolHotCount = 0
-        var poolSimilarCount = 0
-        var poolDiscoveryCount = 0
-
-        val res = if (hasAffinity) {
-            val poolMega = mutableListOf<T>()
-            val poolHot = mutableListOf<T>()
-            val poolSimilar = mutableListOf<T>()
-            val poolDiscovery = mutableListOf<T>()
-
-            val megaTracks = affinityProfile.megaRepeatTrackIds
-            val hotTracks = affinityProfile.hotTrackIds
-            val hotArtists = affinityProfile.hotArtists
-            val hotAlbums = affinityProfile.hotAlbums
-            val penalizedTracks = affinityProfile.penalizedTrackIds
-
-            for (item in items) {
-                val tid = getId(item)
-                val artist = getArtist(item).trim().lowercase()
-                val album = getAlbum(item).trim().lowercase()
-                when {
-                    penalizedTracks.contains(tid) -> poolDiscovery.add(item)
-                    megaTracks.contains(tid) -> poolMega.add(item)
-                    hotTracks.contains(tid) -> poolHot.add(item)
-                    (artist.isNotEmpty() && hotArtists.contains(artist)) || (album.isNotEmpty() && hotAlbums.contains(album)) -> poolSimilar.add(item)
-                    else -> poolDiscovery.add(item)
-                }
-            }
-
-            poolMegaCount = poolMega.size
-            poolHotCount = poolHot.size
-            poolSimilarCount = poolSimilar.size
-            poolDiscoveryCount = poolDiscovery.size
-
-            // Shuffle each sub-pool independently
-            fisherYatesShuffle(poolMega)
-            fisherYatesShuffle(poolHot)
-            fisherYatesShuffle(poolSimilar)
-            fisherYatesShuffle(poolDiscovery)
-
-            val interleaved = ArrayList<T>(total)
-            var mIdx = 0
-            var hIdx = 0
-            var sIdx = 0
-            var dIdx = 0
-
-            // Adaptive interleaving chance based on total collection size
-            val megaChance = when {
-                total <= 20 -> 0.30
-                total <= 50 -> 0.38
-                else -> 0.45
-            }
-
-            for (step in 0 until total) {
-                if (mIdx < poolMega.size) {
-                    // Mega phase: prominently weave the true top-repeats into the first items
-                    val roll = secureRandom.nextDouble()
-                    if (roll < megaChance && mIdx < poolMega.size) {
-                        interleaved.add(poolMega[mIdx++])
-                    } else if (roll < 0.70 && hIdx < poolHot.size) {
-                        interleaved.add(poolHot[hIdx++])
-                    } else if (roll < 0.85 && sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    } else if (dIdx < poolDiscovery.size) {
-                        interleaved.add(poolDiscovery[dIdx++])
-                    } else if (sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    } else if (hIdx < poolHot.size) {
-                        interleaved.add(poolHot[hIdx++])
-                    } else {
-                        interleaved.add(poolMega[mIdx++])
-                    }
-                } else if (hIdx < poolHot.size || step < 50) {
-                    // Hot/Familiar phase: 40% hot, 35% similar, 25% discovery
-                    val roll = secureRandom.nextDouble()
-                    if (roll < 0.40 && hIdx < poolHot.size) {
-                        interleaved.add(poolHot[hIdx++])
-                    } else if (roll < 0.75 && sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    } else if (dIdx < poolDiscovery.size) {
-                        interleaved.add(poolDiscovery[dIdx++])
-                    } else if (sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    } else if (hIdx < poolHot.size) {
-                        interleaved.add(poolHot[hIdx++])
-                    }
-                } else if (step < 120) {
-                    // Familiar phase: smooth blend of similar artists and discovery
-                    val roll = secureRandom.nextDouble()
-                    if (roll < 0.40 && sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    } else if (dIdx < poolDiscovery.size) {
-                        interleaved.add(poolDiscovery[dIdx++])
-                    } else if (sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    }
-                } else {
-                    // Catalog discovery phase: 15% similar, 85% discovery
-                    val roll = secureRandom.nextDouble()
-                    if (roll < 0.15 && sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    } else if (dIdx < poolDiscovery.size) {
-                        interleaved.add(poolDiscovery[dIdx++])
-                    } else if (sIdx < poolSimilar.size) {
-                        interleaved.add(poolSimilar[sIdx++])
-                    }
-                }
-            }
-
-            // Fill in any remainder if one pool had extra
-            while (mIdx < poolMega.size) interleaved.add(poolMega[mIdx++])
-            while (hIdx < poolHot.size) interleaved.add(poolHot[hIdx++])
-            while (sIdx < poolSimilar.size) interleaved.add(poolSimilar[sIdx++])
-            while (dIdx < poolDiscovery.size) interleaved.add(poolDiscovery[dIdx++])
-
-            interleaved
+        val ordered = if (useWeightedMix && activeAffinity != null) {
+            weightedMixShuffle(items, getArtist, getAlbum, getId, activeAffinity, recentlyPlayedIds, lastPlayedMsMap)
         } else {
-            val copy = ArrayList(items)
-            fisherYatesShuffle(copy)
-            copy
+            balancedUniformShuffle(items, getArtist, getAlbum, getId, recentlyPlayedIds, lastPlayedMsMap)
         }
 
-        // 4. Cache Dissimilarity & Anti-Repetition Pass with Adaptive Priority Zone Preservation
-        val priorityBoundary = when {
-            res.size <= 8 -> res.size
-            res.size <= 20 -> (res.size / 2).coerceAtLeast(3)
-            res.size <= 60 -> minOf(res.size / 2, 25)
-            res.size <= 150 -> minOf(res.size / 3, 40)
-            else -> minOf(res.size / 4, 50).coerceAtLeast(30)
-        }
-        val hotIds = (affinityProfile?.megaRepeatTrackIds ?: emptySet()) + (affinityProfile?.hotTrackIds ?: emptySet())
-        val penalizedTracks = affinityProfile?.penalizedTrackIds ?: emptySet()
-
-        // 4-pre. Displace any penalized (frequently skipped) tracks from the priority head into the discovery tail
-        if (penalizedTracks.isNotEmpty() && res.size > priorityBoundary + 5) {
-            for (i in 0 until priorityBoundary) {
-                val tid = getId(res[i])
-                if (penalizedTracks.contains(tid)) {
-                    for (k in priorityBoundary until res.size) {
-                        val candId = getId(res[k])
-                        if (!penalizedTracks.contains(candId) && !hotIds.contains(candId)) {
-                            val tmp = res[i]
-                            res[i] = res[k]
-                            res[k] = tmp
-                            break
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4a. Guarantee new starting track (do not repeat recent first tracks)
-        if (res.size > 5 && pastFirstTracks.contains(getId(res[0]))) {
-            val curArtist = getArtist(res[0]).trim().lowercase()
-            val maxCand = minOf(res.size, priorityBoundary)
-            for (idx in 1 until maxCand) {
-                val candId = getId(res[idx])
-                val candArtist = getArtist(res[idx]).trim().lowercase()
-                if (!pastFirstTracks.contains(candId) && !penalizedTracks.contains(candId) && candArtist != curArtist) {
-                    val tmp = res[0]
-                    res[0] = res[idx]
-                    res[idx] = tmp
+        // Break starting track repeats against recent runs
+        if (ordered.size > 5 && pastFirstTracks.contains(getId(ordered[0]))) {
+            val searchLimit = minOf(ordered.size, 30)
+            for (idx in 1 until searchLimit) {
+                val candId = getId(ordered[idx])
+                if (!pastFirstTracks.contains(candId) && !recentlyPlayedIds.contains(candId)) {
+                    swap(ordered, 0, idx)
                     break
                 }
             }
         }
 
-        // 4b. Displace discovery tracks that were in the top 20% in the last run (to rotate library discovery)
-        // Hot repeat tracks are strictly protected so they never get thrown out of the priority head
-        val topCut = res.size / 5
-        if (topCut > priorityBoundary && pastTopQuartile.isNotEmpty()) {
-            for (i in priorityBoundary until topCut) {
-                val tid = getId(res[i])
-                if (!hotIds.contains(tid) && pastTopQuartile.contains(tid) && secureRandom.nextDouble() < 0.65) {
-                    val farIdx = topCut + secureRandom.nextInt(res.size - topCut)
-                    val candFarId = getId(res[farIdx])
-                    if (!hotIds.contains(candFarId)) {
-                        val tmp = res[i]
-                        res[i] = res[farIdx]
-                        res[farIdx] = tmp
-                    }
+        // Break strict identical slot matches with the immediately preceding run
+        if (lastOrder != null && lastOrder.size == ordered.size && ordered.size >= 8) {
+            for (i in 1 until ordered.size - 1) {
+                if (getId(ordered[i]) == lastOrder[i]) {
+                    val alt = (i + 2 + secureRandom.nextInt(minOf(8, ordered.size - 2))).coerceAtMost(ordered.size - 1)
+                    if (alt != i) swap(ordered, i, alt)
                 }
             }
         }
 
-        // 4c. Break recent consecutive pairs (bigrams) within each respective zone
-        if (pastBigrams.isNotEmpty()) {
-            for (i in 0 until res.size - 1) {
-                val pair = getId(res[i]) to getId(res[i + 1])
-                if (pastBigrams.contains(pair)) {
-                    if (i < priorityBoundary - 2) {
-                        // In priority head: swap WITHIN priority head to keep repeats near top!
-                        val targetIdx = (i + 2 + secureRandom.nextInt(priorityBoundary - i - 2)) % priorityBoundary
-                        if (targetIdx != i && targetIdx != i + 1) {
-                            val tmp = res[i + 1]
-                            res[i + 1] = res[targetIdx]
-                            res[targetIdx] = tmp
-                        }
-                    } else if (i >= priorityBoundary) {
-                        // In discovery tail: swap within tail
-                        val tailSize = res.size - priorityBoundary
-                        if (tailSize > 3) {
-                            val offset = secureRandom.nextInt(tailSize / 2) + 2
-                            val targetIdx = priorityBoundary + ((i - priorityBoundary + offset) % tailSize)
-                            if (targetIdx != i && targetIdx != i + 1) {
-                                val tmp = res[i + 1]
-                                res[i + 1] = res[targetIdx]
-                                res[targetIdx] = tmp
-                            }
-                        }
-                    }
-                }
-            }
+        // Smooth transitions locally across a 6-track lookahead using cached BPM/energy/tags
+        if (audioFeatures.isNotEmpty() && ordered.size >= 8) {
+            optimizeLocalMicroFlow(ordered, getId, getArtist, getAlbum, getTitle, audioFeatures)
         }
 
-        // 4d. Break exact position matches with zone preservation
-        if (lastOrder != null && lastOrder.size == res.size) {
-            for (i in 0 until res.size) {
-                if (getId(res[i]) == lastOrder[i]) {
-                    if (i < priorityBoundary) {
-                        val offset = secureRandom.nextInt(priorityBoundary / 2).coerceAtLeast(1) + 1
-                        val targetIdx = (i + offset) % priorityBoundary
-                        val tmp = res[i]
-                        res[i] = res[targetIdx]
-                        res[targetIdx] = tmp
-                    } else {
-                        val tailSize = res.size - priorityBoundary
-                        if (tailSize > 3) {
-                            val offset = secureRandom.nextInt(tailSize / 3).coerceAtLeast(1) + 1
-                            val targetIdx = priorityBoundary + ((i - priorityBoundary + offset) % tailSize)
-                            val tmp = res[i]
-                            res[i] = res[targetIdx]
-                            res[targetIdx] = tmp
-                        }
-                    }
-                }
-            }
-        }
+        // Final sliding-window dispersion across normalized primary artists, albums, and canonical titles
+        disperseByArtistAndAlbum(ordered, getArtist, getAlbum, getTitle)
 
-        // 5. Spotify-Grade Artist & Album Anti-Clustering Pass with Zone Preservation
-        for (i in 0 until res.size - 1) {
-            val a1 = getArtist(res[i]).trim().lowercase()
-            val a2 = getArtist(res[i + 1]).trim().lowercase()
-            if (a1.isNotEmpty() && a1 == a2) {
-                var swapped = false
-                val inPriority = (i < priorityBoundary)
-                val searchRange = if (inPriority) 2 until priorityBoundary else 2 until minOf(res.size - i, 60)
-                for (step in searchRange) {
-                    val target = if (inPriority) (i + step) % priorityBoundary else (i + step) % res.size
-                    if (target == i || target == i + 1) continue
-                    val prevTarget = (target - 1 + res.size) % res.size
-                    val nextTarget = (target + 1) % res.size
-
-                    val targetA = getArtist(res[target]).trim().lowercase()
-                    val prevA = getArtist(res[prevTarget]).trim().lowercase()
-                    val nextA = getArtist(res[nextTarget]).trim().lowercase()
-
-                    if (targetA != a1 && prevA != a2 && nextA != a2) {
-                        val tmp = res[i + 1]
-                        res[i + 1] = res[target]
-                        res[target] = tmp
-                        swapped = true
-                        break
-                    }
-                }
-                if (!swapped) {
-                    val startK = i + 2
-                    val endK = if (inPriority) priorityBoundary else res.size
-                    for (k in startK until endK) {
-                        if (getArtist(res[k]).trim().lowercase() != a1) {
-                            val tmp = res[i + 1]
-                            res[i + 1] = res[k]
-                            res[k] = tmp
-                            break
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5b. Small Queue Pacing: avoid clumping mega-repeats at the very start in short collections
-        if (res.size in 4..25 && poolMegaCount >= 2) {
-            val megaSet = affinityProfile?.megaRepeatTrackIds ?: emptySet()
-            if (megaSet.contains(getId(res[0])) && megaSet.contains(getId(res[1]))) {
-                for (k in 2 until priorityBoundary) {
-                    if (!megaSet.contains(getId(res[k]))) {
-                        val tmp = res[1]
-                        res[1] = res[k]
-                        res[k] = tmp
-                        break
-                    }
-                }
-            }
-        }
-
-        // 6. Record newly generated order in cache
-        val idOrder = res.map(getId)
+        val idOrder = ordered.map(getId)
         synchronized(shuffleHistoryCache) {
+            val history = shuffleHistoryCache.getOrPut(effectiveKey) { ArrayDeque(MAX_HISTORY_PER_COLLECTION) }
             if (history.size >= MAX_HISTORY_PER_COLLECTION) {
                 history.removeFirst()
             }
             history.add(idOrder)
         }
 
-        android.util.Log.i(
-            "ShuffleUtils",
-            "smartShuffle done: total=$total, megaPool=$poolMegaCount, hotPool=$poolHotCount, similarPool=$poolSimilarCount, discoveryPool=$poolDiscoveryCount. Head: " +
-                res.take(7).joinToString {
+        val modeLabel = if (useWeightedMix) "MyMixWeighted" else "UniformBalanced"
+        logInfo(
+            "$modeLabel done: total=$total, recentCooldown=${recentlyPlayedIds.size}, features=${audioFeatures.size}. Head: " +
+                ordered.take(6).joinToString {
                     val a = getArtist(it)
                     val t = getTitle(it)
                     if (t.isNotEmpty()) "$a - $t" else "$a (${getId(it)})"
                 }
         )
 
-        return res
+        return ordered
+    }
+
+    /**
+     * Algorithm A (Standard Shuffle):
+     * Assigns each artist's tracks evenly spaced random-jittered positions across [0, 1)
+     * so every track in a 1391-song library has an equal chance at the start, while all songs
+     * from the same artist/album stay naturally separated across the full timeline.
+     */
+    private fun <T> balancedUniformShuffle(
+        items: List<T>,
+        getArtist: (T) -> String,
+        getAlbum: (T) -> String,
+        getId: (T) -> String,
+        recentlyPlayedIds: Set<String>,
+        lastPlayedMsMap: Map<String, Long> = emptyMap()
+    ): MutableList<T> {
+        val artistBuckets = LinkedHashMap<String, MutableList<T>>()
+        for (item in items) {
+            val artistKey = extractPrimaryArtist(getArtist(item)).ifEmpty { "__id_${getId(item)}" }
+            artistBuckets.getOrPut(artistKey) { mutableListOf() }.add(item)
+        }
+
+        val recentCount = maxOf(recentlyPlayedIds.size, lastPlayedMsMap.size)
+        val applyCooldown = recentCount > 0 && recentlyPlayedIds.size < (items.size * 3) / 4
+        val nowMs = System.currentTimeMillis()
+        val positioned = ArrayList<Pair<Double, T>>(items.size)
+
+        for ((_, artistTracks) in artistBuckets) {
+            // Interleave albums inside the artist bucket so tracks from the same album are farthest apart
+            val interleaved = interleaveAlbums(artistTracks, getAlbum)
+            val m = interleaved.size
+            val span = 1.0 / m
+            val baseOffset = secureRandom.nextDouble() * span
+
+            for (j in 0 until m) {
+                val track = interleaved[j]
+                val tid = getId(track)
+                val jitter = (secureRandom.nextDouble() - 0.5) * 0.70 * span
+                var pos = (baseOffset + j * span + jitter).coerceIn(0.0, 0.999999)
+                // Wrap slightly to preserve uniform density near boundaries
+                if (pos >= 1.0) pos -= 1.0
+
+                val lastTs = lastPlayedMsMap[tid]
+                if (lastTs != null && lastTs > 0L) {
+                    val ageHours = (nowMs - lastTs).coerceAtLeast(0L) / 3_600_000.0
+                    when {
+                        applyCooldown && ageHours < 6.0 -> pos = 0.50 + pos * 0.50
+                        applyCooldown && ageHours < 48.0 -> pos = 0.22 + pos * 0.78
+                        ageHours >= 30.0 * 24.0 -> pos = (pos - 0.08).coerceAtLeast(0.0)
+                    }
+                } else if (applyCooldown && recentlyPlayedIds.contains(tid)) {
+                    pos = 0.50 + pos * 0.50
+                } else if (lastPlayedMsMap.isNotEmpty()) {
+                    // Unplayed Forgotten Gem gentle lift while preserving fair global reach
+                    pos = (pos - 0.08).coerceAtLeast(0.0)
+                }
+
+                positioned.add(pos to track)
+            }
+        }
+
+        positioned.sortBy { it.first }
+        return positioned.mapTo(ArrayList(items.size)) { it.second }
+    }
+
+    /**
+     * Algorithm B (My Mix fallback):
+     * Uses Efraimidis-Spirakis weighted random sampling (`-ln(u) / weight`) so favorites surface
+     * organically without locking the top 30 songs into a hard wall, while damping recently played
+     * and skipped tracks and boosting Forgotten Gems (>30d or unplayed).
+     */
+    private fun <T> weightedMixShuffle(
+        items: List<T>,
+        getArtist: (T) -> String,
+        getAlbum: (T) -> String,
+        getId: (T) -> String,
+        affinity: AffinityProfile,
+        recentlyPlayedIds: Set<String>,
+        lastPlayedMsMap: Map<String, Long> = emptyMap()
+    ): MutableList<T> {
+        val nowMs = System.currentTimeMillis()
+        val scored = ArrayList<Pair<Double, T>>(items.size)
+        for (item in items) {
+            val tid = getId(item)
+            val artistRaw = getArtist(item).trim().lowercase()
+            val primaryArtist = extractPrimaryArtist(artistRaw)
+            val albumRaw = getAlbum(item).trim().lowercase()
+            val albumNorm = normalizeAlbumKey(albumRaw)
+
+            var weight = 1.0
+            when {
+                affinity.penalizedTrackIds.contains(tid) -> weight *= 0.25
+                affinity.megaRepeatTrackIds.contains(tid) -> weight *= 3.8
+                affinity.hotTrackIds.contains(tid) -> weight *= 2.4
+                (artistRaw.isNotEmpty() && affinity.hotArtists.contains(artistRaw)) ||
+                    (primaryArtist.isNotEmpty() && affinity.hotArtists.contains(primaryArtist)) -> weight *= 1.65
+                (albumRaw.isNotEmpty() && affinity.hotAlbums.contains(albumRaw)) ||
+                    (albumNorm.isNotEmpty() && affinity.hotAlbums.contains(albumNorm)) -> weight *= 1.4
+            }
+
+            val lastTs = lastPlayedMsMap[tid]
+            when {
+                lastTs != null && lastTs > 0L -> {
+                    val ageHours = (nowMs - lastTs).coerceAtLeast(0L) / 3_600_000.0
+                    weight *= when {
+                        ageHours < 6.0 -> 0.22
+                        ageHours < 48.0 -> 0.55
+                        ageHours >= 30.0 * 24.0 -> 1.25
+                        else -> 1.0
+                    }
+                }
+                recentlyPlayedIds.contains(tid) -> weight *= 0.28
+                lastPlayedMsMap.isNotEmpty() -> weight *= 1.25
+            }
+
+            val u = secureRandom.nextDouble().coerceAtLeast(1e-9)
+            val key = -ln(u) / weight
+            scored.add(key to item)
+        }
+        scored.sortBy { it.first }
+        return scored.mapTo(ArrayList(items.size)) { it.second }
+    }
+
+    /**
+     * Smooths harsh tag/energy/BPM jumps locally within a small 6-track lookahead window
+     * while preserving global randomness and avoiding immediate artist/album/title collisions.
+     */
+    private fun <T> optimizeLocalMicroFlow(
+        list: MutableList<T>,
+        getId: (T) -> String,
+        getArtist: (T) -> String,
+        getAlbum: (T) -> String,
+        getTitle: (T) -> String,
+        audioFeatures: Map<String, TrackAudioFeature>
+    ) {
+        val window = 6
+        for (i in 0 until list.size - 2) {
+            val fCur = audioFeatures[getId(list[i])] ?: continue
+            val curArtist = extractPrimaryArtist(getArtist(list[i]))
+            val curTitle = normalizeTitleKey(getTitle(list[i]))
+            val limit = minOf(list.size, i + 1 + window)
+
+            var bestIdx = i + 1
+            var bestCost = Double.MAX_VALUE
+            for (k in (i + 1) until limit) {
+                val cand = list[k]
+                val candArtist = extractPrimaryArtist(getArtist(cand))
+                val candTitle = normalizeTitleKey(getTitle(cand))
+                if (curArtist.isNotEmpty() && candArtist == curArtist) continue
+                if (curTitle.isNotEmpty() && candTitle == curTitle) continue
+
+                val fCand = audioFeatures[getId(cand)]
+                var cost = (k - (i + 1)) * 0.12
+                if (fCand != null) {
+                    cost += abs(fCur.energy - fCand.energy) * 1.4
+                    cost += (minOf(abs(fCur.bpm - fCand.bpm), 60.0) / 60.0) * 0.65
+                    if (fCur.tags.isNotEmpty() && fCand.tags.isNotEmpty()) {
+                        var shared = 0
+                        for (t in fCur.tags) {
+                            if (fCand.tags.contains(t)) shared++
+                        }
+                        if (shared > 0) {
+                            cost -= 0.45 * (shared.toDouble() / maxOf(fCur.tags.size, fCand.tags.size))
+                        } else {
+                            cost += 0.55
+                        }
+                    }
+                } else {
+                    cost += 0.35
+                }
+                if (cost < bestCost) {
+                    bestCost = cost
+                    bestIdx = k
+                }
+            }
+            if (bestIdx != i + 1) {
+                swap(list, i + 1, bestIdx)
+            }
+        }
+    }
+
+    private fun <T> interleaveAlbums(artistTracks: List<T>, getAlbum: (T) -> String): List<T> {
+        if (artistTracks.size <= 2) {
+            return ArrayList(artistTracks).also { fisherYatesShuffle(it) }
+        }
+        val byAlbum = LinkedHashMap<String, MutableList<T>>()
+        for (t in artistTracks) {
+            val ak = normalizeAlbumKey(getAlbum(t))
+            byAlbum.getOrPut(ak) { mutableListOf() }.add(t)
+        }
+        val albumLists = byAlbum.values.toMutableList()
+        albumLists.forEach { fisherYatesShuffle(it) }
+        fisherYatesShuffle(albumLists)
+
+        val result = ArrayList<T>(artistTracks.size)
+        var added = true
+        while (added) {
+            added = false
+            for (list in albumLists) {
+                if (list.isNotEmpty()) {
+                    result.add(list.removeAt(list.size - 1))
+                    added = true
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Enforces a sliding window over normalized primary artists (window <= 4),
+     * albums (window <= 2), and canonical titles (window <= 20, to separate studio/live/remaster
+     * editions of the same song) without distorting overall order.
+     */
+    private fun <T> disperseByArtistAndAlbum(
+        list: MutableList<T>,
+        getArtist: (T) -> String,
+        getAlbum: (T) -> String,
+        getTitle: (T) -> String = { "" }
+    ) {
+        if (list.size <= 3) return
+        val uniqueArtists = list.asSequence().map { extractPrimaryArtist(getArtist(it)) }.filter { it.isNotEmpty() }.distinct().count()
+        val artistWindow = if (uniqueArtists > 1) minOf(4, uniqueArtists - 1) else 0
+        val albumWindow = 2
+        val titleWindow = 20
+
+        for (i in 1 until list.size) {
+            val curArtist = extractPrimaryArtist(getArtist(list[i]))
+            val curAlbum = normalizeAlbumKey(getAlbum(list[i]))
+            val curTitle = normalizeTitleKey(getTitle(list[i]))
+
+            val artistTooClose = artistWindow > 0 && curArtist.isNotEmpty() && (maxOf(0, i - artistWindow) until i).any {
+                extractPrimaryArtist(getArtist(list[it])) == curArtist
+            }
+            val albumTooClose = !artistTooClose && curAlbum.isNotEmpty() && (maxOf(0, i - albumWindow) until i).any {
+                normalizeAlbumKey(getAlbum(list[it])) == curAlbum
+            }
+            val titleTooClose = curTitle.isNotEmpty() && (maxOf(0, i - titleWindow) until i).any {
+                normalizeTitleKey(getTitle(list[it])) == curTitle
+            }
+
+            if (!artistTooClose && !albumTooClose && !titleTooClose) continue
+
+            // Search ahead for the nearest clean swap candidate that satisfies both source & target windows
+            val maxLookAhead = minOf(list.size, i + 60)
+            var swapped = false
+            for (k in (i + 1) until maxLookAhead) {
+                val candArtist = extractPrimaryArtist(getArtist(list[k]))
+                val candAlbum = normalizeAlbumKey(getAlbum(list[k]))
+                val candTitle = normalizeTitleKey(getTitle(list[k]))
+
+                val candFitsAtI = (artistWindow == 0 || candArtist.isEmpty() || (maxOf(0, i - artistWindow) until i).none {
+                    extractPrimaryArtist(getArtist(list[it])) == candArtist
+                }) && (candAlbum.isEmpty() || (maxOf(0, i - albumWindow) until i).none {
+                    normalizeAlbumKey(getAlbum(list[it])) == candAlbum
+                }) && (candTitle.isEmpty() || (maxOf(0, i - titleWindow) until i).none {
+                    normalizeTitleKey(getTitle(list[it])) == candTitle
+                })
+
+                val curArtistFitsAtK = artistWindow == 0 || curArtist.isEmpty() || (maxOf(0, k - artistWindow) until minOf(list.size, k + artistWindow + 1)).none { idx ->
+                    idx != k && idx != i && extractPrimaryArtist(getArtist(list[idx])) == curArtist
+                }
+                val curTitleFitsAtK = curTitle.isEmpty() || (maxOf(0, k - titleWindow) until minOf(list.size, k + titleWindow + 1)).none { idx ->
+                    idx != k && idx != i && normalizeTitleKey(getTitle(list[idx])) == curTitle
+                }
+
+                if (candFitsAtI && curArtistFitsAtK && curTitleFitsAtK) {
+                    swap(list, i, k)
+                    swapped = true
+                    break
+                }
+            }
+
+            // Relaxed fallback: at least avoid direct back-to-back artist or canonical title collision
+            if (!swapped && (
+                    (artistTooClose && curArtist.isNotEmpty() && extractPrimaryArtist(getArtist(list[i - 1])) == curArtist) ||
+                        (titleTooClose && curTitle.isNotEmpty() && normalizeTitleKey(getTitle(list[i - 1])) == curTitle)
+                    )
+            ) {
+                for (k in (i + 1) until list.size) {
+                    val candArtist = extractPrimaryArtist(getArtist(list[k]))
+                    val candTitle = normalizeTitleKey(getTitle(list[k]))
+                    if (candArtist != curArtist && candTitle != curTitle) {
+                        swap(list, i, k)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private fun <T> resolveCollectionKey(
+        items: List<T>,
+        getId: (T) -> String,
+        collectionKey: String?
+    ): String {
+        if (!collectionKey.isNullOrBlank()) return collectionKey
+        val sortedSample = items.asSequence().map(getId).sorted().take(8).joinToString("_")
+        return "${items.size}_$sortedSample"
+    }
+
+    private fun <T> swap(list: MutableList<T>, i: Int, j: Int) {
+        if (i == j) return
+        val tmp = list[i]
+        list[i] = list[j]
+        list[j] = tmp
     }
 
     private fun <T> fisherYatesShuffle(list: MutableList<T>) {
@@ -461,13 +565,12 @@ object ShuffleUtils {
         }
     }
 
-    /**
-     * Smart Shuffle specifically for MediaItems with context-aware affinity.
-     */
     fun smartShuffleMediaItems(
         items: List<MediaItem>,
         context: Context? = null,
-        collectionKey: String? = null
+        collectionKey: String? = null,
+        lastPlayedMsMap: Map<String, Long> = getLastPlayedMap(context),
+        audioFeatures: Map<String, TrackAudioFeature> = if (context != null) AudioFeatureCache.getAll(context) else emptyMap()
     ): List<MediaItem> = smartShuffle(
         items = items,
         getArtist = { it.mediaMetadata.artist?.toString() ?: "" },
@@ -475,12 +578,77 @@ object ShuffleUtils {
         getId = { it.mediaId.ifEmpty { it.requestMetadata.mediaUri?.toString() ?: it.hashCode().toString() } },
         getTitle = { it.mediaMetadata.title?.toString() ?: "" },
         collectionKey = collectionKey,
-        affinityProfile = getAffinityProfile(context)
+        affinityProfile = null,
+        recentlyPlayedIds = getRecentlyPlayedIds(context),
+        lastPlayedMsMap = lastPlayedMsMap,
+        audioFeatures = audioFeatures
     )
 
     /**
-     * Start playback with full collection Smart Shuffle.
+     * Instant local skip reaction for active queue:
+     * scans the next 14 upcoming slots and pushes tracks sharing the skipped artist, album,
+     * or primary genre tag further down the upcoming window without interrupting playback.
      */
+    fun reactToSkipInActiveQueue(
+        player: Player,
+        skippedTrackId: String,
+        skippedArtist: String,
+        skippedAlbum: String = "",
+        audioFeatures: Map<String, TrackAudioFeature> = emptyMap()
+    ) {
+        val curIdx = player.currentMediaItemIndex
+        val total = player.mediaItemCount
+        if (curIdx < 0 || curIdx + 2 >= total) return
+
+        val lookaheadLimit = minOf(total, curIdx + 1 + 14)
+        val pushWindowEnd = minOf(total, curIdx + 1 + 40)
+        if (pushWindowEnd <= curIdx + 2) return
+
+        val skippedPrimary = extractPrimaryArtist(skippedArtist)
+        val skippedAlbumNorm = normalizeAlbumKey(skippedAlbum)
+        val skippedTopTag = audioFeatures[skippedTrackId]?.tags?.firstOrNull()?.lowercase()
+
+        val headKeep = ArrayList<MediaItem>()
+        val tailBuffer = ArrayList<MediaItem>()
+        val demoted = ArrayList<MediaItem>()
+
+        for (i in (curIdx + 1) until pushWindowEnd) {
+            val item = player.getMediaItemAt(i)
+            if (i < lookaheadLimit) {
+                val itemArtist = extractPrimaryArtist(item.mediaMetadata.artist?.toString() ?: "")
+                val itemAlbum = normalizeAlbumKey(item.mediaMetadata.albumTitle?.toString() ?: "")
+                val itemTopTag = audioFeatures[item.mediaId]?.tags?.firstOrNull()?.lowercase()
+
+                val matches = (skippedPrimary.isNotEmpty() && itemArtist == skippedPrimary) ||
+                    (skippedAlbumNorm.isNotEmpty() && itemAlbum == skippedAlbumNorm) ||
+                    (skippedTopTag != null && itemTopTag == skippedTopTag)
+
+                if (matches) {
+                    demoted.add(item)
+                } else {
+                    headKeep.add(item)
+                }
+            } else {
+                tailBuffer.add(item)
+            }
+        }
+
+        if (demoted.isEmpty() || (headKeep.isEmpty() && tailBuffer.isEmpty())) return
+
+        val reordered = ArrayList<MediaItem>(headKeep.size + tailBuffer.size + demoted.size)
+        reordered.addAll(headKeep)
+        reordered.addAll(tailBuffer)
+        reordered.addAll(demoted)
+
+        try {
+            player.removeMediaItems(curIdx + 1, pushWindowEnd)
+            player.addMediaItems(curIdx + 1, reordered)
+            logInfo("reactToSkipInActiveQueue: pushed ${demoted.size} similar tracks back beyond slot $lookaheadLimit")
+        } catch (e: Throwable) {
+            logWarn("reactToSkipInActiveQueue failed: ${e.message}")
+        }
+    }
+
     fun playWithSmartShuffle(
         player: Player,
         mediaItems: List<MediaItem>,
@@ -490,7 +658,6 @@ object ShuffleUtils {
     ) {
         if (mediaItems.isEmpty()) return
 
-        // Remember original un-shuffled queue for future toggle off
         originalQueue = mediaItems.toList()
 
         val shuffled = smartShuffleMediaItems(
@@ -505,17 +672,14 @@ object ShuffleUtils {
                 val item = shuffled.removeAt(startIdx)
                 shuffled.add(0, item)
 
-                // Resolve possible artist collision with item at index 1
                 if (shuffled.size > 2) {
-                    val a0 = shuffled[0].mediaMetadata.artist?.toString()?.trim()?.lowercase() ?: ""
-                    val a1 = shuffled[1].mediaMetadata.artist?.toString()?.trim()?.lowercase() ?: ""
+                    val a0 = extractPrimaryArtist(shuffled[0].mediaMetadata.artist?.toString() ?: "")
+                    val a1 = extractPrimaryArtist(shuffled[1].mediaMetadata.artist?.toString() ?: "")
                     if (a0.isNotEmpty() && a0 == a1) {
-                        for (k in 2 until minOf(shuffled.size, 20)) {
-                            val ak = shuffled[k].mediaMetadata.artist?.toString()?.trim()?.lowercase() ?: ""
+                        for (k in 2 until minOf(shuffled.size, 25)) {
+                            val ak = extractPrimaryArtist(shuffled[k].mediaMetadata.artist?.toString() ?: "")
                             if (ak != a0) {
-                                val tmp = shuffled[1]
-                                shuffled[1] = shuffled[k]
-                                shuffled[k] = tmp
+                                swap(shuffled, 1, k)
                                 break
                             }
                         }
@@ -528,11 +692,12 @@ object ShuffleUtils {
         player.setMediaItems(shuffled, 0, 0L)
         player.prepare()
         player.play()
-        android.util.Log.i("ShuffleUtils", "playWithSmartShuffle: started with ${shuffled.size} items, first is ${shuffled.firstOrNull()?.mediaMetadata?.title}")
+        logInfo("playWithSmartShuffle: started with ${shuffled.size} items, first is ${shuffled.firstOrNull()?.mediaMetadata?.title}")
     }
 
     /**
-     * Physically smart-shuffle the upcoming active queue without interrupting current playback.
+     * Seamlessly shuffles the active queue around the currently playing track without
+     * interrupting or re-opening the active audio stream.
      */
     fun applySmartShuffleToActiveQueue(
         player: Player,
@@ -540,7 +705,7 @@ object ShuffleUtils {
     ) {
         val currentIndex = player.currentMediaItemIndex
         val totalCount = player.mediaItemCount
-        if (currentIndex == -1 || totalCount <= 1) return
+        if (currentIndex < 0 || currentIndex >= totalCount || totalCount <= 1) return
 
         val currentItem = player.getMediaItemAt(currentIndex)
         val allItems = ArrayList<MediaItem>(totalCount)
@@ -554,50 +719,56 @@ object ShuffleUtils {
             }
         }
 
-        // Cache original order if not captured yet
-        if (originalQueue == null || originalQueue!!.size != totalCount) {
+        if (originalQueue == null || originalQueue!!.size < totalCount) {
             originalQueue = allItems
         }
 
-        android.util.Log.i("ShuffleUtils", "applySmartShuffleToActiveQueue: shuffling ${remainingItems.size} upcoming items (current: ${currentItem.mediaMetadata.title})")
-
+        val collectionKey = "active_${totalCount}_" + allItems.asSequence().map { it.mediaId }.sorted().take(6).joinToString("_")
         val shuffledUpcoming = smartShuffleMediaItems(
             items = remainingItems,
-            context = context
+            context = context,
+            collectionKey = collectionKey
         ).toMutableList()
 
-        // Disperse artist collision between currently playing item and first upcoming item
-        if (shuffledUpcoming.isNotEmpty()) {
-            val curArtist = currentItem.mediaMetadata.artist?.toString()?.trim()?.lowercase() ?: ""
-            val nextArtist = shuffledUpcoming[0].mediaMetadata.artist?.toString()?.trim()?.lowercase() ?: ""
-            if (curArtist.isNotEmpty() && curArtist == nextArtist && shuffledUpcoming.size > 1) {
-                for (k in 1 until minOf(shuffledUpcoming.size, 20)) {
-                    val candArtist = shuffledUpcoming[k].mediaMetadata.artist?.toString()?.trim()?.lowercase() ?: ""
+        if (shuffledUpcoming.size > 1) {
+            val curArtist = extractPrimaryArtist(currentItem.mediaMetadata.artist?.toString() ?: "")
+            val nextArtist = extractPrimaryArtist(shuffledUpcoming[0].mediaMetadata.artist?.toString() ?: "")
+            if (curArtist.isNotEmpty() && curArtist == nextArtist) {
+                for (k in 1 until minOf(shuffledUpcoming.size, 25)) {
+                    val candArtist = extractPrimaryArtist(shuffledUpcoming[k].mediaMetadata.artist?.toString() ?: "")
                     if (candArtist != curArtist) {
-                        val tmp = shuffledUpcoming[0]
-                        shuffledUpcoming[0] = shuffledUpcoming[k]
-                        shuffledUpcoming[k] = tmp
+                        swap(shuffledUpcoming, 0, k)
                         break
                     }
                 }
             }
         }
 
-        val newQueue = ArrayList<MediaItem>(totalCount)
-        newQueue.add(currentItem)
-        newQueue.addAll(shuffledUpcoming)
-
-        val currentPos = player.currentPosition
-        val wasPlaying = player.isPlaying
-
-        player.setMediaItems(newQueue, 0, currentPos)
-        if (wasPlaying) {
-            player.play()
+        try {
+            if (currentIndex + 1 < totalCount) {
+                player.removeMediaItems(currentIndex + 1, totalCount)
+            }
+            if (currentIndex > 0) {
+                player.removeMediaItems(0, currentIndex)
+            }
+            if (shuffledUpcoming.isNotEmpty()) {
+                player.addMediaItems(1, shuffledUpcoming)
+            }
+        } catch (e: Throwable) {
+            logWarn("Seamless shuffle splice failed (${e.message}), falling back to setMediaItems")
+            val newQueue = ArrayList<MediaItem>(totalCount)
+            newQueue.add(currentItem)
+            newQueue.addAll(shuffledUpcoming)
+            val currentPos = player.currentPosition
+            val wasPlaying = player.isPlaying
+            player.setMediaItems(newQueue, 0, currentPos)
+            if (wasPlaying) player.play()
         }
     }
 
     /**
-     * Restores the original un-shuffled linear queue, smoothly keeping the currently playing track.
+     * Seamlessly restores the original linear queue around the currently playing track
+     * without interrupting active playback.
      */
     fun restoreOriginalQueue(player: Player) {
         val original = originalQueue
@@ -606,28 +777,49 @@ object ShuffleUtils {
             return
         }
 
+        val currentIndex = player.currentMediaItemIndex
+        val totalCount = player.mediaItemCount
         val currentId = player.currentMediaItem?.mediaId
-        val currentPos = player.currentPosition
-        val wasPlaying = player.isPlaying
 
-        val targetIndex = if (!currentId.isNullOrEmpty()) {
-            original.indexOfFirst { it.mediaId == currentId }.coerceAtLeast(0)
-        } else {
-            player.currentMediaItemIndex.coerceIn(0, original.size - 1)
+        if (currentIndex < 0 || totalCount == 0 || currentId.isNullOrEmpty()) {
+            player.shuffleModeEnabled = false
+            player.setMediaItems(original, 0, 0L)
+            return
+        }
+
+        val targetIndex = original.indexOfFirst { it.mediaId == currentId }
+        if (targetIndex < 0) {
+            val curPos = player.currentPosition
+            val wasPlaying = player.isPlaying
+            player.shuffleModeEnabled = false
+            player.setMediaItems(original, 0, curPos)
+            if (wasPlaying) player.play()
+            return
         }
 
         player.shuffleModeEnabled = false
-        player.setMediaItems(original, targetIndex, currentPos)
-        if (wasPlaying) {
-            player.play()
+        try {
+            if (currentIndex + 1 < totalCount) {
+                player.removeMediaItems(currentIndex + 1, totalCount)
+            }
+            if (currentIndex > 0) {
+                player.removeMediaItems(0, currentIndex)
+            }
+            if (targetIndex > 0) {
+                player.addMediaItems(0, original.subList(0, targetIndex))
+            }
+            if (targetIndex + 1 < original.size) {
+                player.addMediaItems(targetIndex + 1, original.subList(targetIndex + 1, original.size))
+            }
+        } catch (e: Throwable) {
+            logWarn("Seamless restore splice failed (${e.message}), falling back to setMediaItems")
+            val currentPos = player.currentPosition
+            val wasPlaying = player.isPlaying
+            player.setMediaItems(original, targetIndex, currentPos)
+            if (wasPlaying) player.play()
         }
     }
 
-    /**
-     * Unified shuffle toggle handler for all player screens.
-     * When toggling ON: smart-shuffles upcoming queue using affinity & cache.
-     * When toggling OFF: seamlessly restores the original linear queue.
-     */
     fun toggleShuffle(
         player: Player,
         context: Context? = null,
@@ -643,10 +835,6 @@ object ShuffleUtils {
         return target
     }
 
-    /**
-     * Re-shuffles the active queue on demand (e.g. repeated shuffle click or long press).
-     * Guarantees a fresh permutation with zero strict matches with the previous run.
-     */
     fun reshuffleActiveQueue(
         player: Player,
         context: Context? = null
@@ -655,23 +843,24 @@ object ShuffleUtils {
         applySmartShuffleToActiveQueue(player, context)
     }
 
-    /**
-     * Saves original queue externally (e.g. when a new linear playlist/album starts).
-     */
     fun setOriginalQueue(mediaItems: List<MediaItem>) {
         originalQueue = mediaItems.toList()
     }
 
-    /**
-     * Backwards-compatible balanced shuffle delegating to smartShuffle.
-     */
+    fun appendToOriginalQueue(extraItems: List<MediaItem>) {
+        if (extraItems.isEmpty()) return
+        val existing = originalQueue ?: return
+        val existingIds = existing.mapTo(HashSet()) { it.mediaId }
+        val toAdd = extraItems.filter { it.mediaId !in existingIds }
+        if (toAdd.isNotEmpty()) {
+            originalQueue = existing + toAdd
+        }
+    }
+
     fun <T> balancedShuffle(items: List<T>, getGroupKey: (T) -> String): List<T> {
         return smartShuffle(items, getArtist = getGroupKey)
     }
 
-    /**
-     * Legacy physical shuffle bridge for MediaController.
-     */
     fun applyPhysicalShuffle(player: androidx.media3.session.MediaController, context: Context? = null) {
         applySmartShuffleToActiveQueue(player, context)
     }

@@ -9,18 +9,53 @@ import org.akanework.gramophone.logic.api.Album
 import org.akanework.gramophone.logic.api.Artist
 import org.akanework.gramophone.logic.api.Playlist
 import org.akanework.gramophone.logic.api.Track
+import org.akanework.gramophone.logic.api.VibeCluster
 import java.io.File
 
 object LibraryCacheManager {
 
     private val gson = Gson()
     private const val PREFS_NAME = "SalvationLibraryCache"
-    private val memoryTracksCache = java.util.concurrent.ConcurrentHashMap<String, List<Track>>()
+    private const val CACHE_SCHEMA_VERSION = 2
+    private const val CACHE_SCHEMA_KEY = "cache_schema_version"
+    private val fullMemoryTracksCache = java.util.concurrent.ConcurrentHashMap<String, List<Track>>()
+    private val pageTracksCache = java.util.concurrent.ConcurrentHashMap<String, List<Track>>()
+    @Volatile
+    private var cachedVibeClusters: List<VibeCluster> = emptyList()
+    @Volatile
+    private var schemaChecked = false
 
-    fun getMemoryTracks(sortMode: String): List<Track>? = memoryTracksCache[sortMode]
+    @Synchronized
+    private fun ensureSchemaUpToDate(context: Context) {
+        if (schemaChecked) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val currentVersion = prefs.getInt(CACHE_SCHEMA_KEY, 1)
+        if (currentVersion < CACHE_SCHEMA_VERSION) {
+            fullMemoryTracksCache.clear()
+            pageTracksCache.clear()
+            val editor = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("tracks_") }.forEach { editor.remove(it) }
+            editor.putInt(CACHE_SCHEMA_KEY, CACHE_SCHEMA_VERSION).apply()
+            try {
+                context.filesDir.listFiles { file ->
+                    file.name.startsWith("library_full_") && file.name.endsWith(".json")
+                }?.forEach { it.delete() }
+            } catch (_: Exception) {
+            }
+        }
+        schemaChecked = true
+    }
+
+    fun getMemoryTracks(sortMode: String): List<Track>? = fullMemoryTracksCache[sortMode]
 
     fun setMemoryTracks(sortMode: String, tracks: List<Track>) {
-        memoryTracksCache[sortMode] = tracks
+        fullMemoryTracksCache[sortMode] = tracks
+    }
+
+    fun getCachedVibeClusters(): List<VibeCluster> = cachedVibeClusters
+
+    fun setCachedVibeClusters(clusters: List<VibeCluster>) {
+        cachedVibeClusters = clusters
     }
 
     // ==========================================
@@ -28,19 +63,24 @@ object LibraryCacheManager {
     // ==========================================
 
     fun loadCachedTracks(context: Context, sortMode: String): List<Track> {
-        val inMem = memoryTracksCache[sortMode]
-        if (!inMem.isNullOrEmpty()) return inMem
+        ensureSchemaUpToDate(context)
+        val fullInMem = fullMemoryTracksCache[sortMode]
+        if (!fullInMem.isNullOrEmpty()) return fullInMem
+
+        val pageInMem = pageTracksCache[sortMode]
+        if (!pageInMem.isNullOrEmpty()) return pageInMem
 
         val json = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("tracks_$sortMode", null) ?: return emptyList()
         val loaded = try { gson.fromJson<List<Track>>(json, object : TypeToken<List<Track>>() {}.type) ?: emptyList() } catch (e: Exception) { emptyList() }
         if (loaded.isNotEmpty()) {
-            memoryTracksCache[sortMode] = loaded
+            pageTracksCache[sortMode] = loaded
         }
         return loaded
     }
 
     fun saveCachedTracks(context: Context, sortMode: String, data: List<Track>) {
-        memoryTracksCache[sortMode] = data
+        ensureSchemaUpToDate(context)
+        pageTracksCache[sortMode] = data
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString("tracks_$sortMode", gson.toJson(data)).apply()
     }
 
@@ -76,6 +116,7 @@ object LibraryCacheManager {
     // ==========================================
 
     suspend fun saveFullPlaylist(context: Context, sortMode: String, tracks: List<Track>) {
+        ensureSchemaUpToDate(context)
         withContext(Dispatchers.IO) {
             try {
                 val file = File(context.filesDir, "library_full_$sortMode.json")
@@ -85,6 +126,7 @@ object LibraryCacheManager {
     }
 
     suspend fun loadFullPlaylist(context: Context, sortMode: String): List<Track> {
+        ensureSchemaUpToDate(context)
         return withContext(Dispatchers.IO) {
             try {
                 val file = File(context.filesDir, "library_full_$sortMode.json")

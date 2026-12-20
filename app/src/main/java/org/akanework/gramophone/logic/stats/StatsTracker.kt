@@ -168,6 +168,16 @@ object StatsTracker {
             } else if (listened >= 30000L) {
                 org.akanework.gramophone.logic.recommendation.ContextManager.resetSkips()
             }
+            val wasSkipped = !completed && listened in 1000L..20000L
+            org.akanework.gramophone.logic.utils.MixSessionSteerer.onSessionTrackEvent(
+                context = context,
+                trackId = trackId,
+                artist = artist,
+                album = activeAlbum,
+                contextSource = activeContextSource,
+                wasSkipped = wasSkipped,
+                wasCompleted = completed
+            )
         }
 
         // Логируем в базу только если трек играл более 5 секунд (отсекаем случайные миссклики)

@@ -2,11 +2,20 @@ package org.akanework.gramophone.ui.fragments.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -112,7 +121,7 @@ fun LibraryScreen(
             ) {
                 AnimatedContent(
                     targetState = isSearchActive,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.96f) },
                     label = "TitleOrSearch",
                     modifier = Modifier.weight(1f)
                 ) { searching ->
@@ -183,7 +192,11 @@ fun LibraryScreen(
                     }
 
                     // 2. Кнопка статистики и итогов года
-                    if (!isSearchActive) {
+                    AnimatedVisibility(
+                        visible = !isSearchActive,
+                        enter = fadeIn(SalvationMotion.fastEffectsFloat()) + expandHorizontally(SalvationMotion.fastSpatialIntSize()) + scaleIn(SalvationMotion.fastSpatialFloat(), 0.85f),
+                        exit = fadeOut(SalvationMotion.fastEffectsFloat()) + shrinkHorizontally(SalvationMotion.fastSpatialIntSize()) + scaleOut(SalvationMotion.fastSpatialFloat(), 0.85f)
+                    ) {
                         PillSegmentButton(
                             onClick = {
                                 activity?.startFragment(org.akanework.gramophone.ui.fragments.stats.StatsFragment.newInstance())
@@ -203,7 +216,11 @@ fun LibraryScreen(
                     }
 
                     // 3. Кнопка настроек
-                    if (!isSearchActive) {
+                    AnimatedVisibility(
+                        visible = !isSearchActive,
+                        enter = fadeIn(SalvationMotion.fastEffectsFloat()) + expandHorizontally(SalvationMotion.fastSpatialIntSize()) + scaleIn(SalvationMotion.fastSpatialFloat(), 0.85f),
+                        exit = fadeOut(SalvationMotion.fastEffectsFloat()) + shrinkHorizontally(SalvationMotion.fastSpatialIntSize()) + scaleOut(SalvationMotion.fastSpatialFloat(), 0.85f)
+                    ) {
                         PillSegmentButton(
                             onClick = {
                                 activity?.startFragment(SettingsFragment())
@@ -237,24 +254,37 @@ fun LibraryScreen(
                     val tabContainerColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                        animationSpec = tween(durationMillis = 200),
+                        animationSpec = SalvationMotion.fastEffectsColor(),
                         label = "pillTabColor"
                     )
                     val tabContentColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 200),
+                        animationSpec = SalvationMotion.fastEffectsColor(),
                         label = "pillTabTextColor"
+                    )
+                    val selectedScale = animateFloatAsState(
+                        targetValue = if (isSelected) 1.04f else 1f,
+                        animationSpec = SalvationMotion.fastSpatialFloat(),
+                        label = "libTabScale"
                     )
 
                     Surface(
                         shape = CircleShape,
                         color = tabContainerColor,
                         modifier = Modifier
+                            .graphicsLayer {
+                                val s = selectedScale.value
+                                scaleX = s
+                                scaleY = s
+                            }
                             .clip(CircleShape)
-                            .clickable {
+                            .expressiveClickable(pressedScale = 0.92f) {
                                 coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
+                                    pagerState.animateScrollToPage(
+                                        page = index,
+                                        animationSpec = SalvationMotion.defaultSpatialFloat()
+                                    )
                                 }
                             }
                     ) {
@@ -272,7 +302,7 @@ fun LibraryScreen(
             }
 
             // Увеличенный отступ от вкладок до контейнера
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             // 3. Выделенный контейнер со скругленным фоном для контента
             Surface(
@@ -288,11 +318,23 @@ fun LibraryScreen(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
-                    when (page) {
-                        0 -> LibrarySongsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
-                        1 -> LibraryAlbumsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
-                        2 -> LibraryPlaylistsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
-                        3 -> LibraryArtistsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
+                    val pageModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pageOffset = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceIn(0f, 1f)
+                            val t = SalvationMotion.smoothstep(1f - pageOffset)
+                            val s = 0.96f + 0.04f * t
+                            scaleX = s
+                            scaleY = s
+                            alpha = 0.72f + 0.28f * t
+                        }
+                    Box(modifier = pageModifier) {
+                        when (page) {
+                            0 -> LibrarySongsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
+                            1 -> LibraryAlbumsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
+                            2 -> LibraryPlaylistsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
+                            3 -> LibraryArtistsTab(searchQuery = searchQuery, bottomPadding = innerPadding)
+                        }
                     }
                 }
             }

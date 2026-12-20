@@ -3,7 +3,12 @@ package org.akanework.gramophone.ui.fragments.library.tabs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.components.motion.rememberStableKeys
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -138,13 +143,14 @@ fun LibraryAlbumsTab(
         loadAlbums()
     }
 
-    val filteredAlbums = remember(albums.toList(), searchQuery) {
+    val filteredAlbums = remember(albums.size, searchQuery, albums.firstOrNull()?.id) {
         if (searchQuery.isBlank()) albums.toList()
         else albums.filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
             it.artistName.contains(searchQuery, ignoreCase = true)
         }
     }
+    val albumKeys = rememberStableKeys(filteredAlbums) { it.id }
 
     val pullToRefreshState = rememberPullToRefreshState()
 
@@ -160,166 +166,187 @@ fun LibraryAlbumsTab(
                     type = LibraryTabType.ALBUMS,
                     onActionClick = { loadAlbums(refresh = true) }
                 )
-            } else if (isGridMode) {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Adaptive(minSize = 165.dp),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 14.dp,
-                        bottom = bottomPadding.calculateBottomPadding() + 220.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    // Скроллируемая строка заголовка с количеством и переключателем Grid / List
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "albums_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
-                            ) {
-                                val count = filteredAlbums.size
-                                val label = when {
-                                    count % 10 == 1 && count % 100 != 11 -> "альбом"
-                                    count % 10 in 2..4 && (count % 100 < 10 || count % 100 >= 20) -> "альбома"
-                                    else -> "альбомов"
-                                }
-                                Text(
-                                    text = "$count $label",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.5.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-
-                            FilledTonalIconButton(
-                                onClick = { isGridMode = !isGridMode },
-                                shape = CircleShape,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                    contentDescription = "Toggle Grid/List View",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    itemsIndexed(
-                        items = filteredAlbums,
-                        key = { index, album -> "album_grid_${album.id}_$index" },
-                        contentType = { _, _ -> "album_grid_item" }
-                    ) { index, album ->
-                        AlbumGridCard(
-                            album = album,
-                            onClick = {
-                                activity?.startFragment(AlbumFragment.newInstance(album.id))
-                            }
-                        )
-                    }
-                }
             } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 14.dp,
-                            bottom = bottomPadding.calculateBottomPadding() + 220.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        item(key = "albums_header_list") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                AnimatedContent(
+                    targetState = isGridMode,
+                    transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.97f) },
+                    label = "albumsViewMode"
+                ) { gridMode ->
+                    if (gridMode) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Adaptive(minSize = 165.dp),
+                            contentPadding = PaddingValues(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 14.dp,
+                                bottom = bottomPadding.calculateBottomPadding() + 220.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "albums_header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val count = filteredAlbums.size
-                                    val label = when {
-                                        count % 10 == 1 && count % 100 != 11 -> "альбом"
-                                        count % 10 in 2..4 && (count % 100 < 10 || count % 100 >= 20) -> "альбома"
-                                        else -> "альбомов"
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                    ) {
+                                        val count = filteredAlbums.size
+                                        val label = when {
+                                            count % 10 == 1 && count % 100 != 11 -> "альбом"
+                                            count % 10 in 2..4 && (count % 100 < 10 || count % 100 >= 20) -> "альбома"
+                                            else -> "альбомов"
+                                        }
+                                        Text(
+                                            text = "$count $label",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.5.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
                                     }
-                                    Text(
-                                        text = "$count $label",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.5.sp
+
+                                    ExpressiveFilledTonalIconButton(
+                                        onClick = { isGridMode = !isGridMode },
+                                        restingCorner = 20.dp,
+                                        pressedCorner = 12.dp,
+                                        pressedScale = 1.08f,
+                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ViewList,
+                                            contentDescription = "Toggle Grid/List View",
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = filteredAlbums,
+                                key = { index, _ -> "album_grid_${albumKeys[index]}" },
+                                contentType = { _, _ -> "album_grid_item" }
+                            ) { _, album ->
+                                AlbumGridCard(
+                                    album = album,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = SalvationMotion.fastEffectsFloat(),
+                                        placementSpec = SalvationMotion.defaultSpatialIntOffset(),
+                                        fadeOutSpec = SalvationMotion.fastEffectsFloat()
+                                    ),
+                                    onClick = {
+                                        activity?.startFragment(AlbumFragment.newInstance(album.id))
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(
+                                    start = 14.dp,
+                                    end = 14.dp,
+                                    top = 14.dp,
+                                    bottom = bottomPadding.calculateBottomPadding() + 220.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                item(key = "albums_header_list") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                        ) {
+                                            val count = filteredAlbums.size
+                                            val label = when {
+                                                count % 10 == 1 && count % 100 != 11 -> "альбом"
+                                                count % 10 in 2..4 && (count % 100 < 10 || count % 100 >= 20) -> "альбома"
+                                                else -> "альбомов"
+                                            }
+                                            Text(
+                                                text = "$count $label",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 12.5.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+
+                                        ExpressiveFilledTonalIconButton(
+                                            onClick = { isGridMode = !isGridMode },
+                                            restingCorner = 20.dp,
+                                            pressedCorner = 12.dp,
+                                            pressedScale = 1.08f,
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GridView,
+                                                contentDescription = "Toggle Grid/List View",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
 
-                                FilledTonalIconButton(
-                                    onClick = { isGridMode = !isGridMode },
-                                    shape = CircleShape,
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                        contentDescription = "Toggle Grid/List View",
-                                        modifier = Modifier.size(20.dp)
+                                itemsIndexed(
+                                    items = filteredAlbums,
+                                    key = { index, _ -> "album_list_${albumKeys[index]}" },
+                                    contentType = { _, _ -> "album_list_item" }
+                                ) { _, album ->
+                                    AlbumListCard(
+                                        album = album,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = SalvationMotion.fastEffectsFloat(),
+                                            placementSpec = SalvationMotion.defaultSpatialIntOffset(),
+                                            fadeOutSpec = SalvationMotion.fastEffectsFloat()
+                                        ),
+                                        onClick = {
+                                            activity?.startFragment(AlbumFragment.newInstance(album.id))
+                                        }
                                     )
                                 }
                             }
-                        }
 
-                        itemsIndexed(
-                            items = filteredAlbums,
-                            key = { index, album -> "album_list_${album.id}_$index" },
-                            contentType = { _, _ -> "album_list_item" }
-                        ) { index, album ->
-                            AlbumListCard(
-                                album = album,
-                                onClick = {
-                                    activity?.startFragment(AlbumFragment.newInstance(album.id))
-                                }
+                            ExpressiveScrollBar(
+                                listState = listState,
+                                itemCount = filteredAlbums.size,
+                                bottomPadding = bottomPadding.calculateBottomPadding() + 200.dp,
+                                labelProvider = { index ->
+                                    filteredAlbums.getOrNull(index)?.title?.firstOrNull()?.uppercase() ?: "#"
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 4.dp)
                             )
                         }
                     }
-
-                    ExpressiveScrollBar(
-                        listState = listState,
-                        itemCount = filteredAlbums.size,
-                        bottomPadding = bottomPadding.calculateBottomPadding() + 200.dp,
-                        labelProvider = { index ->
-                            filteredAlbums.getOrNull(index)?.title?.firstOrNull()?.uppercase() ?: "#"
-                        },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 4.dp)
-                    )
                 }
             }
         }
@@ -336,7 +363,7 @@ fun AlbumGridCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() },
+            .expressiveClickable(pressedScale = 0.955f) { onClick() },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
@@ -447,7 +474,7 @@ fun AlbumListCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() },
+            .expressiveClickable(pressedScale = 0.955f) { onClick() },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
