@@ -31,13 +31,19 @@ import kotlin.math.sin
 class SmartTransitionController(
     private val context: Context,
     private val mainPlayer: ExoPlayer,
-    private val mediaSourceFactory: MediaSource.Factory
+    private val mediaSourceFactory: MediaSource.Factory,
+    private val rmsDbfsProvider: () -> Float = { 0f }
 ) {
     companion object {
         private const val TAG = "SmartTransition"
         private const val POLL_INTERVAL_MS = 150L
         private const val FADE_TICK_MS = 40L
         private const val PREBUFFER_LEAD_MS = 6500L
+        private const val OUTRO_SCAN_WINDOW_MS = 22_000L
+        private const val OUTRO_MIN_TRACK_DURATION_MS = 45_000L
+        private const val OUTRO_RMS_THRESHOLD_DB = -26.0f
+        private const val OUTRO_RMS_RESET_DB = -23.5f
+        private const val OUTRO_HOLD_MS = 1_000L
         private const val TEMPO_RAMP_DURATION_MS = 2500L
         private const val FALLBACK_FADEOUT_MS = 1500L
         private const val FALLBACK_FADEIN_MS = 700L
@@ -67,6 +73,7 @@ class SmartTransitionController(
     private var crossfadeTargetIndex = C.INDEX_UNSET
     private var crossfadeNextGainDb: Float? = null
     private var suppressingInternalSeek = false
+    private var lowRmsSinceMs = 0L
 
     private val monitorRunnable = object : Runnable {
         override fun run() {
@@ -208,11 +215,41 @@ class SmartTransitionController(
             return
         }
 
-        // Pre-buffer phase
-        if (remainingMs <= crossfadeMs + PREBUFFER_LEAD_MS) {
+        // Pre-buffer phase (earlier when smart outro scanning is active)
+        val prebufferWindowMs =
+            (if (durationMs >= OUTRO_MIN_TRACK_DURATION_MS) OUTRO_SCAN_WINDOW_MS else crossfadeMs) + PREBUFFER_LEAD_MS
+        if (remainingMs <= prebufferWindowMs) {
             if (preparedMediaId != nextItem.mediaId || preparedTargetIndex != nextIndex) {
                 prepareDeck(curItem, nextItem, nextIndex)
             }
+        }
+
+        // Smart real-time outro detection: start crossfade early when trailing fade-out drops below -26 dBFS for 1s
+        if (durationMs >= OUTRO_MIN_TRACK_DURATION_MS && remainingMs in (crossfadeMs + 1)..OUTRO_SCAN_WINDOW_MS) {
+            val rmsDb = rmsDbfsProvider()
+            if (rmsDb in -95f..OUTRO_RMS_THRESHOLD_DB) {
+                val now = System.currentTimeMillis()
+                if (lowRmsSinceMs == 0L) {
+                    lowRmsSinceMs = now
+                } else if (now - lowRmsSinceMs >= OUTRO_HOLD_MS) {
+                    val deck = crossfadeDeck
+                    if (deck != null &&
+                        preparedMediaId == nextItem.mediaId &&
+                        deck.playbackState == Player.STATE_READY
+                    ) {
+                        PlaybackLogger.log(
+                            TAG,
+                            "Smart outro detected (rms=${"%.1f".format(rmsDb)} dBFS, remaining=${remainingMs}ms)"
+                        )
+                        startDualDeckFade(deck, nextIndex, remainingMs.coerceAtMost(crossfadeMs))
+                        return
+                    }
+                }
+            } else if (rmsDb > OUTRO_RMS_RESET_DB || rmsDb <= -95f) {
+                lowRmsSinceMs = 0L
+            }
+        } else if (remainingMs > OUTRO_SCAN_WINDOW_MS) {
+            lowRmsSinceMs = 0L
         }
 
         // Active overlap phase
@@ -256,6 +293,7 @@ class SmartTransitionController(
     }
 
     private fun startDualDeckFade(deck: ExoPlayer, nextIndex: Int, durationMs: Long) {
+        lowRmsSinceMs = 0L
         isCrossfading = true
         transitionStartMs = System.currentTimeMillis()
         transitionDurationMs = durationMs.coerceAtLeast(600L)
@@ -389,6 +427,7 @@ class SmartTransitionController(
         crossfadeTargetIndex = C.INDEX_UNSET
         crossfadeNextGainDb = null
         matchedSpeed = 1.0f
+        lowRmsSinceMs = 0L
     }
 
     private fun releasePreparedDeck() {
@@ -413,6 +452,7 @@ class SmartTransitionController(
     }
 
     fun onMediaItemTransition(reason: Int) {
+        lowRmsSinceMs = 0L
         if (suppressingInternalSeek) return
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && isFallbackFadingOut) {
             isFallbackFadingOut = false
@@ -428,6 +468,7 @@ class SmartTransitionController(
     }
 
     fun onPositionDiscontinuity(reason: Int) {
+        lowRmsSinceMs = 0L
         if (suppressingInternalSeek) return
         if (reason == Player.DISCONTINUITY_REASON_SEEK ||
             reason == Player.DISCONTINUITY_REASON_REMOVE
@@ -453,6 +494,7 @@ class SmartTransitionController(
         isFallbackFadingOut = false
         isFallbackFadingIn = false
         isTempoRamping = false
+        lowRmsSinceMs = 0L
         mainHandler.removeCallbacks(fadeRunnable)
         mainHandler.removeCallbacks(tempoRampRunnable)
         stopAndResetDeck()

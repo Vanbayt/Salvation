@@ -9,6 +9,8 @@ import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.ToFloatPcmAudioProcessor
 import org.nift4.gramophone.hificore.AdaptiveDynamicRangeCompression
 import java.nio.ByteBuffer
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 class ReplayGainAudioProcessor : BaseAudioProcessor() {
     companion object {
@@ -39,6 +41,12 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
     private var tags: ReplayGainUtil.ReplayGainInfo? = null
     @Volatile
     private var externalTrackGainDb: Float? = null
+    @Volatile
+    var currentRmsDbfs: Float = -100f
+        private set
+    @Volatile
+    var lastAudioTimestampMs: Long = 0L
+        private set
     override fun queueInput(inputBuffer: ByteBuffer) {
         val frameCount = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
         val outputBuffer = replaceOutputBuffer(frameCount * outputAudioFormat.bytesPerFrame)
@@ -101,6 +109,49 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
             }
         }
         outputBuffer.flip()
+        if (outputBuffer.hasRemaining()) {
+            updateRmsMeter(outputBuffer)
+        }
+    }
+
+    /**
+     * Lightweight, zero-allocation RMS meter using indexed reads only (never mutates position/limit).
+     */
+    private fun updateRmsMeter(buffer: ByteBuffer) {
+        val encoding = outputAudioFormat.encoding
+        val bytesPerFrame = outputAudioFormat.bytesPerFrame
+        if (bytesPerFrame <= 0) return
+        val startPos = buffer.position()
+        val totalBytes = buffer.remaining()
+        val frameCount = totalBytes / bytesPerFrame
+        if (frameCount <= 0) return
+
+        val sampleFrames = if (frameCount > 64) 64 else frameCount
+        val stride = frameCount.toFloat() / sampleFrames.toFloat()
+        var sumSq = 0.0
+        var count = 0
+
+        for (i in 0 until sampleFrames) {
+            val frameIdx = (i * stride).toInt().coerceAtMost(frameCount - 1)
+            val byteOffset = startPos + frameIdx * bytesPerFrame
+            val sample: Double = when (encoding) {
+                C.ENCODING_PCM_FLOAT -> buffer.getFloat(byteOffset).toDouble()
+                C.ENCODING_PCM_16BIT -> buffer.getShort(byteOffset) / 32768.0
+                C.ENCODING_PCM_24BIT -> Util.getInt24(buffer, byteOffset) / 8388608.0
+                C.ENCODING_PCM_32BIT -> buffer.getInt(byteOffset) / 2147483648.0
+                else -> return
+            }
+            if (sample.isFinite()) {
+                sumSq += sample * sample
+                count++
+            }
+        }
+        if (count == 0) return
+        val rms = sqrt(sumSq / count)
+        val blockDb = if (rms > 1e-5) (20.0 * log10(rms)).toFloat().coerceIn(-100f, 0f) else -100f
+        val prev = currentRmsDbfs
+        currentRmsDbfs = if (prev <= -95f) blockDb else (0.35f * blockDb + 0.65f * prev)
+        lastAudioTimestampMs = System.currentTimeMillis()
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -281,6 +332,8 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        currentRmsDbfs = -100f
+        lastAudioTimestampMs = 0L
         outputFloat = pendingOutputFloat
         toFloatPcmAudioProcessor.flush(streamMetadata)
         if (!applyGain())
@@ -288,6 +341,8 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onReset() {
+        currentRmsDbfs = -100f
+        lastAudioTimestampMs = 0L
         toFloatPcmAudioProcessor.reset()
         compressor?.release()
         compressor = null

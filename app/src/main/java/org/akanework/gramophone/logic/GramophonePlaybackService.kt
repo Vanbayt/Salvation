@@ -545,7 +545,8 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         smartTransitionController = org.akanework.gramophone.logic.utils.SmartTransitionController(
             this,
             player.exoPlayer,
-            mediaSourceFactory
+            mediaSourceFactory,
+            rmsDbfsProvider = { rgAp.currentRmsDbfs }
         )
 
         if (BuildConfig.DEBUG) {
