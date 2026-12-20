@@ -364,6 +364,7 @@ fun LibrarySongsTab(
                     .setExtras(Bundle().apply {
                         putLong("DURATION", item.duration.toLong())
                         putBoolean("IS_LOSSLESS", item.is_lossless)
+                        putFloat("replay_gain", item.replayGain)
                         putString("PLAYING_FROM", playingFrom)
                     })
                     .build()

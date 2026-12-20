@@ -209,7 +209,8 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
     private lateinit var afFormatTracker: AfFormatTracker
     private lateinit var rgAp: ReplayGainAudioProcessor
     private lateinit var monoAp: MonoAudioProcessor
-    private var rgMode = 0 // 0 = disabled, 1 = track, 2 = album, 3 = smart
+    private var smartTransitionController: org.akanework.gramophone.logic.utils.SmartTransitionController? = null
+    private var rgMode = 3 // 0 = disabled, 1 = track, 2 = album, 3 = smart
     private var updatedLyricAtLeastOnce = false
     private val downstreamFormat = hashSetOf<Pair<Any, Pair<Int, Format>>>()
     private val pendingDownstreamFormat = hashSetOf<Pair<Any, Pair<Int, Format>>>()
@@ -457,6 +458,21 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
             .setPrioritizeTimeOverSizeThresholds(true)           // Полное предкэширование в SimpleCache для отключения 4G-радио
             .build()
 
+        val mediaSourceFactory = GramophoneMediaSourceFactory(this,
+            dataSourceFactory,
+            GramophoneExtractorsFactory().also {
+                it.setConstantBitrateSeekingEnabled(true)
+                it.setConstantBitrateSeekingAlwaysEnabled(true)
+                it.setMatroskaExtractorFlags(androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+                it.setAdtsExtractorFlags(
+                    androidx.media3.extractor.ts.AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
+                    androidx.media3.extractor.ts.AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+                )
+                if (prefs.getBooleanStrict("mp3_index_seeking", false))
+                    it.setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+            }
+        )
+
         val player = EndedWorkaroundPlayer(
             ExoPlayer.Builder(
                 this,
@@ -470,20 +486,7 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
                     .setEnableAudioTrackPlaybackParams(true)
                     .setMediaCodecSelector(androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT)
                     .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF),
-                GramophoneMediaSourceFactory(this,
-                    dataSourceFactory,
-                    GramophoneExtractorsFactory().also {
-                        it.setConstantBitrateSeekingEnabled(true)
-                        it.setConstantBitrateSeekingAlwaysEnabled(true)
-                        it.setMatroskaExtractorFlags(androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
-                        it.setAdtsExtractorFlags(
-                            androidx.media3.extractor.ts.AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or
-                            androidx.media3.extractor.ts.AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
-                        )
-                        if (prefs.getBooleanStrict("mp3_index_seeking", false))
-                            it.setMp3ExtractorFlags(androidx.media3.extractor.mp3.Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
-                    }
-                )
+                mediaSourceFactory
             )
                 .setLoadControl(customLoadControl)
                 .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -538,6 +541,12 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
 
         org.akanework.gramophone.logic.utils.SmartPlaybackManager.init(this, player.exoPlayer)
         org.akanework.gramophone.logic.utils.MixSessionSteerer.attachPlayer(player)
+        player.exoPlayer.skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
+        smartTransitionController = org.akanework.gramophone.logic.utils.SmartTransitionController(
+            this,
+            player.exoPlayer,
+            mediaSourceFactory
+        )
 
         if (BuildConfig.DEBUG) {
             player.exoPlayer.addAnalyticsListener(EventLogger())
@@ -788,6 +797,8 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         }
         controller!!.release()
         controller = null
+        smartTransitionController?.release()
+        smartTransitionController = null
         mediaSession!!.release()
         mediaSession!!.player.release()
         mediaSession = null
@@ -864,8 +875,14 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
             }
         }
         if (key == null || key == "rg_mode") {
-            rgMode = prefs.getStringStrict("rg_mode", "0")!!.toInt()
+            rgMode = prefs.getStringStrict("rg_mode", "3")?.toIntOrNull() ?: 3
             restart = !computeRgMode(true)
+        }
+        if (key == null || key == "skip_silence") {
+            endedWorkaroundPlayer?.exoPlayer?.skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
+        }
+        if (key == null || key == "crossfade_duration_sec" || key == "automix_bpm_match") {
+            smartTransitionController?.onPreferencesChanged()
         }
         if (key == null || key == "rg_drc") {
             val drc = prefs.getBooleanStrict("rg_drc", true)
@@ -1335,12 +1352,19 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         val trackTitle = mediaItem?.mediaMetadata?.title ?: mediaItem?.mediaId ?: "Unknown Item"
         org.akanework.gramophone.logic.utils.PlaybackLogger.log("EXO_TRANSITION", "Transition to '$trackTitle' | Reason: $reasonStr")
 
-        // --- МАГИЯ REPLAYGAIN ---
-        val gainDb = mediaItem?.mediaMetadata?.extras?.getFloat("replay_gain") ?: 0f
-        val volumeMultiplier = 10f.pow(gainDb / 20f).coerceIn(0f, 1f)
-        endedWorkaroundPlayer?.exoPlayer?.volume = volumeMultiplier
-        Log.i(TAG, "🎛 ReplayGain: $gainDb dB -> Volume multiplier: $volumeMultiplier")
-        // -----------------------
+        // --- STUDIO REPLAYGAIN (PCM + C++ soft-knee limiter, fallback to backend RMS gain) ---
+        val extrasGain = mediaItem?.mediaMetadata?.extras?.getFloat("replay_gain", 0f) ?: 0f
+        val effectiveGainDb = when {
+            rgMode == 0 -> null
+            extrasGain != 0f -> extrasGain
+            mediaItem != null -> org.akanework.gramophone.logic.utils.AudioFeatureCache
+                .get(this, mediaItem.mediaId)?.replayGain?.toFloat()?.takeIf { it != 0f }
+            else -> null
+        }
+        rgAp.setExternalTrackGainDb(effectiveGainDb)
+        smartTransitionController?.onMediaItemTransition(reason)
+        Log.i(TAG, "🎛 ReplayGain (PCM): mode=$rgMode gainDb=${effectiveGainDb ?: 0f}")
+        // -------------------------------------------------------------------------------------
 
         bitrate = null
         bitrateFetcher.launch {
@@ -1388,6 +1412,7 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        smartTransitionController?.onIsPlayingChanged(isPlaying)
         scheduleSendingLyrics(false)
         org.akanework.gramophone.logic.stats.StatsTracker.onPlayStateChanged(
             this,
@@ -1518,6 +1543,7 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         newPosition: Player.PositionInfo,
         reason: Int
     ) {
+        smartTransitionController?.onPositionDiscontinuity(reason)
         if (reason == Player.DISCONTINUITY_REASON_SEEK &&
             oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
             newPosition.positionMs < oldPosition.positionMs

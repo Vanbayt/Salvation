@@ -11,6 +11,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessorChain
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
@@ -20,6 +21,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioOffloadSupportProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -38,6 +40,8 @@ class GramophoneRenderFactory(
     private val disableGaplessOffload: Boolean
 ) :
     DefaultRenderersFactory(context) {
+    private val sonicAp = SonicAudioProcessor()
+    private val silenceAp = SilenceSkippingAudioProcessor()
     override fun buildTextRenderers(
         context: Context,
         output: TextOutput,
@@ -114,28 +118,31 @@ class GramophoneRenderFactory(
         builder.setAudioProcessorChain(object : AudioProcessorChain {
             override fun getAudioProcessors(inputFormat: Format): Array<out AudioProcessor> {
                 rgAp.setRootFormat(inputFormat)
-                return arrayOf(monoAp, rgAp)
+                return arrayOf(silenceAp, sonicAp, monoAp, rgAp)
             }
 
             override fun applyPlaybackParameters(playbackParameters: PlaybackParameters): PlaybackParameters {
-                return PlaybackParameters.DEFAULT
+                sonicAp.setSpeed(playbackParameters.speed)
+                sonicAp.setPitch(playbackParameters.pitch)
+                return playbackParameters
             }
 
             override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean {
-                return false
+                silenceAp.setEnabled(skipSilenceEnabled)
+                return skipSilenceEnabled
             }
 
             override fun getMediaDuration(playoutDuration: Long): Long {
-                return playoutDuration
+                return if (sonicAp.isActive) sonicAp.getMediaDuration(playoutDuration) else playoutDuration
             }
 
             override fun getSkippedOutputFrameCount(): Long {
-                return 0
+                return silenceAp.skippedFrames
             }
         })
 
         builder.setAudioOffloadSupportProvider(
-            MyAudioOffloadSupportProvider(context, DefaultAudioOffloadSupportProvider(context), rgAp, monoAp, disableGaplessOffload)
+            MyAudioOffloadSupportProvider(context, DefaultAudioOffloadSupportProvider(context), rgAp, monoAp, sonicAp, silenceAp, disableGaplessOffload)
         )
 
         var postAmpAudioSink: PostAmpAudioSink? = null
@@ -172,6 +179,8 @@ class GramophoneRenderFactory(
         private val default: DefaultAudioOffloadSupportProvider,
         private val rgAp: ReplayGainAudioProcessor,
         private val monoAp: MonoAudioProcessor,
+        private val sonicAp: SonicAudioProcessor,
+        private val silenceAp: SilenceSkippingAudioProcessor,
         private val disableGaplessOffload: Boolean
     ) : DefaultAudioSink.AudioOffloadSupportProvider by default {
 
@@ -226,7 +235,10 @@ class GramophoneRenderFactory(
         }
 
         private fun isSoftwareAudioProcessorActive(): Boolean {
-            return monoAp.isMonoEnabled || rgAp.mode != org.akanework.gramophone.logic.utils.ReplayGainUtil.Mode.None
+            return monoAp.isMonoEnabled ||
+                rgAp.mode != org.akanework.gramophone.logic.utils.ReplayGainUtil.Mode.None ||
+                sonicAp.isActive ||
+                silenceAp.isActive
         }
 
         override fun getAudioOffloadSupport(

@@ -404,7 +404,12 @@ object ShuffleUtils {
                 var cost = (k - (i + 1)) * 0.12
                 if (fCand != null) {
                     cost += abs(fCur.energy - fCand.energy) * 1.4
-                    cost += (minOf(abs(fCur.bpm - fCand.bpm), 60.0) / 60.0) * 0.65
+                    val bpmCompat = bpmCompatibility(fCur.bpm, fCand.bpm)
+                    cost += (1.0 - bpmCompat) * 0.65
+                    if (fCur.bpm != 120.0 && fCand.bpm != 120.0) {
+                        val harmCompat = harmonicCompatibility(fCur.key, fCur.mode, fCand.key, fCand.mode)
+                        cost += (1.0 - harmCompat) * 0.55
+                    }
                     if (fCur.tags.isNotEmpty() && fCand.tags.isNotEmpty()) {
                         var shared = 0
                         for (t in fCur.tags) {
@@ -427,6 +432,46 @@ object ShuffleUtils {
             if (bestIdx != i + 1) {
                 swap(list, i + 1, bestIdx)
             }
+        }
+    }
+
+    private val camelotMinor = intArrayOf(5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10)
+    private val camelotMajor = intArrayOf(8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1)
+
+    internal fun harmonicCompatibility(keyA: Int, modeA: Int, keyB: Int, modeB: Int): Double {
+        if (keyA !in 0..11 || keyB !in 0..11 || (modeA != 0 && modeA != 1) || (modeB != 0 && modeB != 1)) {
+            return 0.5
+        }
+        val numA = if (modeA == 0) camelotMinor[keyA] else camelotMajor[keyA]
+        val numB = if (modeB == 0) camelotMinor[keyB] else camelotMajor[keyB]
+        val rawDist = abs(numA - numB)
+        val dist = if (rawDist > 6) 12 - rawDist else rawDist
+        val sameMode = modeA == modeB
+        return when {
+            dist == 0 && sameMode -> 1.0
+            dist == 1 && sameMode -> 0.92
+            dist == 0 && !sameMode -> 0.90
+            dist == 2 && sameMode -> 0.72
+            dist == 1 && !sameMode -> 0.65
+            dist == 3 || dist == 4 -> 0.35
+            else -> 0.10
+        }
+    }
+
+    internal fun bpmCompatibility(bpmA: Double, bpmB: Double): Double {
+        if (bpmA <= 0.0 || bpmB <= 0.0) return 0.5
+        var minDiff = abs(bpmA - bpmB) / maxOf(bpmA, bpmB)
+        for (mult in doubleArrayOf(2.0, 0.5)) {
+            val scaled = bpmA * mult
+            val d = abs(scaled - bpmB) / maxOf(scaled, bpmB)
+            if (d < minDiff) minDiff = d
+        }
+        return when {
+            minDiff <= 0.03 -> 1.0
+            minDiff <= 0.06 -> 0.88
+            minDiff <= 0.12 -> 0.68
+            minDiff >= 0.35 -> 0.0
+            else -> 0.68 * (0.35 - minDiff) / (0.35 - 0.12)
         }
     }
 

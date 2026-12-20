@@ -37,6 +37,8 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
     private var outputFloat: Boolean? = null
     private var pendingOutputFloat: Boolean? = null
     private var tags: ReplayGainUtil.ReplayGainInfo? = null
+    @Volatile
+    private var externalTrackGainDb: Float? = null
     override fun queueInput(inputBuffer: ByteBuffer) {
         val frameCount = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
         val outputBuffer = replaceOutputBuffer(frameCount * outputAudioFormat.bytesPerFrame)
@@ -203,17 +205,52 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
         tags = ReplayGainUtil.parse(inputFormat)
     }
 
+    /**
+     * Supplies a backend-computed track ReplayGain (already referenced to -14 dBFS)
+     * as a fallback when the audio container has no embedded ReplayGain tags.
+     */
+    fun setExternalTrackGainDb(gainDb: Float?) {
+        val normalized = gainDb?.takeIf { it.isFinite() && it != 0f }?.coerceIn(-10f, 6f)
+        synchronized(this) {
+            if (externalTrackGainDb == normalized) return
+            externalTrackGainDb = normalized
+        }
+        if (inputAudioFormat != AudioProcessor.AudioFormat.NOT_SET && outputFloat != null) {
+            try {
+                applyGain()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun computeGain(): Pair<Float, Float?>? {
         val mode: ReplayGainUtil.Mode
         val rgGain: Int
         val reduceGain: Boolean
+        val extGain: Float?
+        val currentTags: ReplayGainUtil.ReplayGainInfo?
         synchronized(this) {
             mode = this.mode
             rgGain = this.rgGain
             reduceGain = this.reduceGain
+            extGain = this.externalTrackGainDb
+            currentTags = this.tags
         }
+        val hasEmbeddedTags = currentTags?.trackGain != null || currentTags?.albumGain != null
+        val effectiveTags = if (!hasEmbeddedTags && extGain != null && mode != ReplayGainUtil.Mode.None) {
+            ReplayGainUtil.ReplayGainInfo(
+                trackGain = extGain,
+                trackPeak = 1.0f,
+                albumGain = null,
+                albumPeak = null
+            )
+        } else {
+            currentTags
+        }
+        // Backend RMS ReplayGain already targets -14 dBFS, so skip the -18 LUFS (+4 dB) preamp offset.
+        val effectivePreamp = if (!hasEmbeddedTags && extGain != null && mode != ReplayGainUtil.Mode.None) 0 else rgGain
         return ReplayGainUtil.calculateGain(
-            tags, mode, rgGain,
+            effectiveTags, mode, effectivePreamp,
             reduceGain, ReplayGainUtil.RATIO
         )
     }

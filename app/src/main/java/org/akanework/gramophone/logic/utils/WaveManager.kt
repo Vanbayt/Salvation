@@ -98,6 +98,10 @@ object WaveManager {
                             putString("RADIO_SEED_ARTIST", artistParam ?: "")
                             putString("RADIO_SEED_TITLE", titleParam ?: "")
                             putBoolean("IS_INFINITE_WAVE", true)
+                            putFloat("replay_gain", c.gain.toFloat())
+                            putDouble("BPM", c.bpm)
+                            putInt("KEY", c.key)
+                            putInt("MODE", c.mode)
                         }
                         val coverFinal = if (c.coverUrl?.startsWith("/") == true) "http://185.196.41.31${c.coverUrl}" else c.coverUrl
                         MediaItem.Builder()
@@ -206,6 +210,7 @@ object WaveManager {
                                 album = c.album ?: "",
                                 duration = c.duration,
                                 cover = c.coverUrl,
+                                replayGain = c.gain.toFloat(),
                                 sourceId = streamId
                             )
                         }
@@ -215,6 +220,7 @@ object WaveManager {
                                 putString("PLAYING_FROM", "Волна: $presetTitle")
                                 putString("PRESET_ID", presetId)
                                 putBoolean("IS_INFINITE_WAVE", true)
+                                putFloat("replay_gain", track.replayGain)
                             }
                             val coverFinal = if (track.cover?.startsWith("/") == true) "http://185.196.41.31${track.cover}" else track.cover
                             MediaItem.Builder()
@@ -300,6 +306,10 @@ object WaveManager {
                         radioArtist?.let { putString("RADIO_SEED_ARTIST", it) }
                         radioTitle?.let { putString("RADIO_SEED_TITLE", it) }
                         putBoolean("IS_INFINITE_WAVE", true)
+                        putFloat("replay_gain", c.gain.toFloat())
+                        putDouble("BPM", c.bpm)
+                        putInt("KEY", c.key)
+                        putInt("MODE", c.mode)
                     }
                     val coverFinal = if (c.coverUrl?.startsWith("/") == true) "http://185.196.41.31${c.coverUrl}" else c.coverUrl
                     MediaItem.Builder()

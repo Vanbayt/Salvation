@@ -32,6 +32,10 @@ data class RadioCandidate(
     @SerializedName("album") val album: String? = null,
     @SerializedName("cover_url") val coverUrl: String? = null,
     @SerializedName("duration") val duration: Int = 0,
+    @SerializedName("bpm") val bpm: Double = 0.0,
+    @SerializedName("gain") val gain: Double = 0.0,
+    @SerializedName("key") val key: Int = -1,
+    @SerializedName("mode") val mode: Int = -1,
     @SerializedName("score") val score: Double = 0.0,
     @SerializedName("sources") val sources: List<String> = emptyList()
 ) : Serializable

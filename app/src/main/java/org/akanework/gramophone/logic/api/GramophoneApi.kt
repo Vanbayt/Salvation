@@ -423,8 +423,9 @@ data class TrackAudioFeature(
     @SerializedName("bpm") val bpm: Double = 120.0,
     @SerializedName("energy") val energy: Double = 0.5,
     @SerializedName("valence") val valence: Double = 0.5,
-    @SerializedName("key") val key: Int = 0,
-    @SerializedName("mode") val mode: Int = 1,
+    @SerializedName("key") val key: Int = -1,
+    @SerializedName("mode") val mode: Int = -1,
+    @SerializedName("replay_gain") val replayGain: Double = 0.0,
     @SerializedName("tags") val tags: List<String> = emptyList()
 )
 

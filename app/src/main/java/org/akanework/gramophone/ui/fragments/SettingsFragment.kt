@@ -98,9 +98,34 @@ fun SettingsScreen(onBackClick: () -> Unit) {
     // --- ПОДКЛЮЧАЕМСЯ К ГЛОБАЛЬНЫМ НАСТРОЙКАМ ПЛЕЕРА ---
     val defaultPrefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
 
-    // ReplayGain (В сервисе "0" = выкл, "3" = smart-режим)
+    // ReplayGain (В сервисе "0" = выкл, "3" = smart-режим, включён по умолчанию)
     var isReplayGainEnabled by remember {
-        mutableStateOf(defaultPrefs.getString("rg_mode", "0") != "0")
+        mutableStateOf(defaultPrefs.getString("rg_mode", "3") != "0")
+    }
+
+    // Плавные переходы (Crossfade, 0 = выкл, 2..12 сек, default 4)
+    var crossfadeSec by remember {
+        mutableIntStateOf(
+            defaultPrefs.getInt(
+                org.akanework.gramophone.logic.utils.SmartTransitionController.PREF_CROSSFADE_SEC,
+                org.akanework.gramophone.logic.utils.SmartTransitionController.DEFAULT_CROSSFADE_SEC
+            ).coerceIn(0, 12)
+        )
+    }
+
+    // Подгонка темпа (Auto-Mix BPM ±6% без искажения тональности)
+    var isAutoMixBpmEnabled by remember {
+        mutableStateOf(
+            defaultPrefs.getBoolean(
+                org.akanework.gramophone.logic.utils.SmartTransitionController.PREF_AUTOMIX_BPM,
+                true
+            )
+        )
+    }
+
+    // Пропуск тишины
+    var isSkipSilenceEnabled by remember {
+        mutableStateOf(defaultPrefs.getBoolean("skip_silence", false))
     }
 
     // Монозвук (Создадим новый ключ)
@@ -271,12 +296,93 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                         SettingsSwitchRow(
                             icon = Icons.Rounded.GraphicEq,
                             title = "Выравнивание громкости",
-                            subtitle = "Replay Gain (одинаковая громкость треков)",
+                            subtitle = "Replay Gain (единый уровень -14 dBFS с мягким лимитером)",
                             checked = isReplayGainEnabled,
                             onCheckedChange = { isChecked ->
                                 isReplayGainEnabled = isChecked
                                 // 🔥 Пишем в настройки, сервис сам подхватит!
                                 defaultPrefs.edit().putString("rg_mode", if (isChecked) "3" else "0").apply()
+                            }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Waves,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Плавные переходы (Crossfade)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Equal-power кроссфейд, альбомы остаются gapless",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (crossfadeSec == 0) "Выкл" else "$crossfadeSec сек",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Slider(
+                                value = crossfadeSec.toFloat(),
+                                onValueChange = { raw ->
+                                    val snapped = raw.toInt().let { if (it == 1) 0 else it.coerceIn(0, 12) }
+                                    crossfadeSec = snapped
+                                },
+                                onValueChangeFinished = {
+                                    defaultPrefs.edit().putInt(
+                                        org.akanework.gramophone.logic.utils.SmartTransitionController.PREF_CROSSFADE_SEC,
+                                        crossfadeSec
+                                    ).apply()
+                                },
+                                valueRange = 0f..12f,
+                                steps = 11,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 40.dp, top = 4.dp)
+                            )
+                        }
+                        if (crossfadeSec > 0) {
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.Speed,
+                                title = "Подгонка темпа (Auto-Mix BPM)",
+                                subtitle = "Плавная подгонка темпа (±6%) без искажения тональности",
+                                checked = isAutoMixBpmEnabled,
+                                onCheckedChange = { isChecked ->
+                                    isAutoMixBpmEnabled = isChecked
+                                    defaultPrefs.edit().putBoolean(
+                                        org.akanework.gramophone.logic.utils.SmartTransitionController.PREF_AUTOMIX_BPM,
+                                        isChecked
+                                    ).apply()
+                                }
+                            )
+                        }
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.FastForward,
+                            title = "Пропуск тишины",
+                            subtitle = "Обрезать длинные тихие паузы в начале и конце треков",
+                            checked = isSkipSilenceEnabled,
+                            onCheckedChange = { isChecked ->
+                                isSkipSilenceEnabled = isChecked
+                                defaultPrefs.edit().putBoolean("skip_silence", isChecked).apply()
                             }
                         )
                         SettingsSwitchRow(
