@@ -26,12 +26,10 @@ interface DownloaderService {
     suspend fun search(@Query("query") query: String): List<RemoteTrack>
 }
 
-// 3. Объект-клиент
+@Deprecated("Legacy client; use NetworkClient instead")
 object DownloaderClient {
-    // Твой новый VPS
     private const val BASE_URL = "http://185.196.41.31/"
-    // Твой секретный ключ (должен совпадать с main.py)
-    const val API_KEY = "0150asdf" // Проверь, какой ты поставил в main.py!
+    const val API_KEY = ""
 
     // Перехватчик: добавляет ключ "x-access-token" в каждый запрос
     private val authInterceptor = Interceptor { chain ->

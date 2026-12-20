@@ -16,8 +16,12 @@ import java.util.concurrent.ConcurrentHashMap
 object OfflineStateManager {
 
     private val downloadedTrackIds = ConcurrentHashMap.newKeySet<String>()
+    private val downloadedTrackFormats = ConcurrentHashMap<String, String>()
     private val _downloadedTracksState = MutableStateFlow<Set<String>>(emptySet())
     val downloadedTracksState: StateFlow<Set<String>> = _downloadedTracksState.asStateFlow()
+
+    private val _downloadedFormatsState = MutableStateFlow<Map<String, String>>(emptyMap())
+    val downloadedFormatsState: StateFlow<Map<String, String>> = _downloadedFormatsState.asStateFlow()
 
     @Volatile
     private var isInitialized = false
@@ -29,10 +33,15 @@ object OfflineStateManager {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val db = OfflineMusicDatabase.getInstance(context)
-                val ids = db.getAllDownloadedTrackIds()
+                val records = db.getAllDownloadedTracks()
                 downloadedTrackIds.clear()
-                downloadedTrackIds.addAll(ids)
+                downloadedTrackFormats.clear()
+                records.forEach { rec ->
+                    downloadedTrackIds.add(rec.trackId)
+                    downloadedTrackFormats[rec.trackId] = rec.format
+                }
                 _downloadedTracksState.value = downloadedTrackIds.toSet()
+                _downloadedFormatsState.value = downloadedTrackFormats.toMap()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -43,14 +52,29 @@ object OfflineStateManager {
         return downloadedTrackIds.contains(trackId)
     }
 
-    fun markDownloaded(trackId: String) {
+    fun getFormat(trackId: String): String? = downloadedTrackFormats[trackId]
+
+    fun markDownloaded(trackId: String, format: String? = null) {
         downloadedTrackIds.add(trackId)
+        if (!format.isNullOrBlank()) {
+            downloadedTrackFormats[trackId] = format
+            _downloadedFormatsState.value = downloadedTrackFormats.toMap()
+        }
         _downloadedTracksState.value = downloadedTrackIds.toSet()
     }
 
     fun markRemoved(trackId: String) {
         downloadedTrackIds.remove(trackId)
+        downloadedTrackFormats.remove(trackId)
         _downloadedTracksState.value = downloadedTrackIds.toSet()
+        _downloadedFormatsState.value = downloadedTrackFormats.toMap()
+    }
+
+    fun clearAll() {
+        downloadedTrackIds.clear()
+        downloadedTrackFormats.clear()
+        _downloadedTracksState.value = emptySet()
+        _downloadedFormatsState.value = emptyMap()
     }
 
     @Composable

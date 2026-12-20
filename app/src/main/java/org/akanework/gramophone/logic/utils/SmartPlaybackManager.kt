@@ -24,7 +24,7 @@ object SmartPlaybackManager {
     private const val CHANNEL_ID = "salvation_playback_alerts"
     private const val CHANNEL_NAME = "Оповещения воспроизведения"
 
-    private const val ACTIVE_SEARCH_TIMEOUT_MS = 15000L // 15s max for YTM search/fallbacks
+    private const val ACTIVE_SEARCH_TIMEOUT_MS = 20000L // 20s max for YTM cold extract + fast TCP retry
     private const val STALL_BUFFERING_TIMEOUT_MS = 8000L // 8s max for buffer stalls
     private const val AUTOSKIP_DEBOUNCE_MS = 1500L // Minimum delay between auto-skips
 
@@ -64,8 +64,11 @@ object SmartPlaybackManager {
         PlaybackLogger.init(appContext!!)
 
         player.addListener(object : Player.Listener {
+            private val fallbackAttempted = mutableSetOf<String>()
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val token = incrementTokenAndReset()
+                fallbackAttempted.remove(mediaItem?.mediaId ?: "")
                 val title = mediaItem?.mediaMetadata?.title ?: mediaItem?.mediaId ?: "Unknown Track"
                 PlaybackLogger.log("SMART_MGR", "MediaItem transition [token=$token, reason=$reason]: '$title'")
             }
@@ -165,8 +168,6 @@ object SmartPlaybackManager {
                 }
             }
 
-            private val fallbackAttempted = mutableSetOf<String>()
-
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 isResolving = false
                 val currentToken = requestToken.get()
@@ -251,12 +252,13 @@ object SmartPlaybackManager {
             if (token != requestToken.get() || isSkipping.get()) return@post
             if (currentPlayer?.playbackState == Player.STATE_READY) return@post
 
-            PlaybackLogger.log("SMART_MGR", "Stream connecting for '$trackTitle' [token=$token]. Refreshing connection timeout (15s).")
+            PlaybackLogger.log("SMART_MGR", "Stream connecting for '$trackTitle' [token=$token]. Refreshing connection timeout (20s).")
+            isResolving = true
             cancelTimeoutTimer()
             currentTimeoutJob = managerScope.launch {
-                delay(ACTIVE_SEARCH_TIMEOUT_MS) // 15 секунд на сетевое открытие потока
+                delay(ACTIVE_SEARCH_TIMEOUT_MS) // 20 секунд на сетевое открытие потока
                 if (token == requestToken.get() && !isSkipping.get() && currentPlayer?.playbackState != Player.STATE_READY) {
-                    PlaybackLogger.log("SMART_TIMEOUT", "Stream connection timed out after 15s for '$trackTitle' [token=$token]. Skipping!")
+                    PlaybackLogger.log("SMART_TIMEOUT", "Stream connection timed out after 20s for '$trackTitle' [token=$token]. Skipping!")
                     triggerAutoSkip(trackTitle, "Таймаут соединения с аудиопотоком", token)
                 }
             }
@@ -310,11 +312,15 @@ object SmartPlaybackManager {
     }
 
     private fun startStallTimeoutTimer() {
-        cancelTimeoutTimer()
-        val token = requestToken.get()
         val player = currentPlayer ?: return
         val isMidTrack = player.currentPosition > 500L
-        val timeoutMs = if (isMidTrack) 25000L else 12000L
+        // Don't cut short an active track resolution / initial connection timeout
+        if (!isMidTrack && isResolving && currentTimeoutJob?.isActive == true) {
+            return
+        }
+        cancelTimeoutTimer()
+        val token = requestToken.get()
+        val timeoutMs = if (isMidTrack) 25000L else 18000L
 
         currentTimeoutJob = managerScope.launch {
             delay(timeoutMs)

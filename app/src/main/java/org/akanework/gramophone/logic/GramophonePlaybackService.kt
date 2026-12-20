@@ -537,6 +537,7 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         })
 
         org.akanework.gramophone.logic.utils.SmartPlaybackManager.init(this, player.exoPlayer)
+        org.akanework.gramophone.logic.utils.MixSessionSteerer.attachPlayer(player)
 
         if (BuildConfig.DEBUG) {
             player.exoPlayer.addAnalyticsListener(EventLogger())

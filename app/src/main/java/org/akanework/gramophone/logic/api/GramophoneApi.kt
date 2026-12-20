@@ -205,6 +205,30 @@ interface GramophoneApi {
 
     @GET("/api/v1/tracks/{track_id}/resolve_info")
     fun getTrackResolveInfo(@Path("track_id") trackId: String): Call<TrackResolveInfoResponse>
+
+    // ================= SMART SHUFFLE / MIX ENGINE =================
+
+    @GET("/api/v1/my/audio_features")
+    fun getMyAudioFeatures(): Call<Map<String, TrackAudioFeature>>
+
+    @POST("/api/v1/mix/generate")
+    fun generateSmartMix(@Body request: MixGenerateRequest): Call<MixGenerateResponse>
+
+    @POST("/api/v1/mix/steer")
+    fun steerSmartMix(@Body request: MixSteerRequest): Call<MixSteerResponse>
+
+    // ================= DYNAMIC VIBE CLUSTERS =================
+
+    @GET("/api/v1/vibes/clusters")
+    fun getVibeClusters(): Call<VibeClustersResponse>
+
+    @GET("/api/v1/vibes/clusters/{cluster_id}/tracks")
+    fun getVibeClusterTracks(
+        @Path("cluster_id") clusterId: String,
+        @Query("scope") scope: String = "library",
+        @Query("limit") limit: Int = 30,
+        @Query("offset") offset: Int = 0
+    ): Call<VibeClusterTracksResponse>
 }
 
 // ================= СЕТЕВЫЕ МОДЕЛИ =================
@@ -391,4 +415,138 @@ data class TrackResolveInfoResponse(
     @SerializedName("bitrate") val bitrate: Int? = null,
     @SerializedName("file_path") val filePath: String? = null,
     @SerializedName("cover_url") val coverUrl: String? = null
+)
+
+@Keep
+data class TrackAudioFeature(
+    @SerializedName("track_id") val trackId: Long = 0L,
+    @SerializedName("bpm") val bpm: Double = 120.0,
+    @SerializedName("energy") val energy: Double = 0.5,
+    @SerializedName("valence") val valence: Double = 0.5,
+    @SerializedName("key") val key: Int = 0,
+    @SerializedName("mode") val mode: Int = 1,
+    @SerializedName("tags") val tags: List<String> = emptyList()
+)
+
+@Keep
+data class MixGenerateRequest(
+    @SerializedName("track_ids") val trackIds: List<Long>? = null,
+    @SerializedName("hour_of_day") val hourOfDay: Int = 12,
+    @SerializedName("recent_played_ids") val recentPlayedIds: List<String> = emptyList(),
+    @SerializedName("skipped_ids") val skippedIds: List<String> = emptyList(),
+    @SerializedName("mega_repeat_ids") val megaRepeatIds: List<String> = emptyList(),
+    @SerializedName("hot_track_ids") val hotTrackIds: List<String> = emptyList(),
+    @SerializedName("hot_artists") val hotArtists: List<String> = emptyList(),
+    @SerializedName("seed_track_id") val seedTrackId: String? = null
+)
+
+@Keep
+data class MixTrackItem(
+    @SerializedName("track_id") val trackId: String,
+    @SerializedName("reason") val reason: String = "",
+    @SerializedName("wave") val wave: Int = 1
+)
+
+@Keep
+data class MixGenerateResponse(
+    @SerializedName("track_ids") val trackIds: List<String> = emptyList(),
+    @SerializedName("items") val items: List<MixTrackItem> = emptyList(),
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("engine") val engine: String = "",
+    @SerializedName("latency_ms") val latencyMs: Long = 0L
+)
+
+@Keep
+data class MixSteerRequest(
+    @SerializedName("current_track_id") val currentTrackId: String,
+    @SerializedName("upcoming_track_ids") val upcomingTrackIds: List<String>,
+    @SerializedName("liked_in_session") val likedInSession: List<String> = emptyList(),
+    @SerializedName("skipped_in_session") val skippedInSession: List<String> = emptyList(),
+    @SerializedName("consecutive_skips") val consecutiveSkips: Int = 0
+)
+
+@Keep
+data class MixSteerResponse(
+    @SerializedName("reordered_upcoming_ids") val reorderedUpcomingIds: List<String> = emptyList(),
+    @SerializedName("steered") val steered: Boolean = false,
+    @SerializedName("strategy") val strategy: String = ""
+)
+
+@Keep
+data class VibeTag(
+    @SerializedName("name") val name: String = "",
+    @SerializedName("label") val label: String = "",
+    @SerializedName("category") val category: String = "",
+    @SerializedName("lift") val lift: Double = 1.0,
+    @SerializedName("share") val share: Double = 0.0,
+    @SerializedName("weight") val weight: Double = 0.0
+)
+
+@Keep
+data class VibeTrackItem(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("track_id") val trackId: Long = 0L,
+    @SerializedName("title") val title: String = "",
+    @SerializedName("artist") val artist: String = "",
+    @SerializedName("album") val album: String? = null,
+    @SerializedName("duration") val duration: Int = 0,
+    @SerializedName("source_id") val sourceId: String? = null,
+    @SerializedName("cover") val cover: String? = null,
+    @SerializedName("cover_url") val coverUrl: String? = null,
+    @SerializedName("is_downloaded") val isDownloaded: Boolean = false,
+    @SerializedName("is_lossless") val isLossless: Boolean = false,
+    @SerializedName("is_liked") val isLiked: Boolean = false,
+    @SerializedName("similarity") val similarity: Double = 0.0
+) {
+    fun resolvedCover(): String? {
+        val raw = coverUrl ?: cover
+        if (raw.isNullOrBlank()) return null
+        return if (raw.startsWith("/")) "http://185.196.41.31$raw" else raw
+    }
+
+    fun toTrack(): Track = Track(
+        id = if (id.isNotBlank()) id else trackId.toString(),
+        title = title,
+        artist = artist,
+        album = album,
+        cover = resolvedCover(),
+        duration = duration,
+        is_liked = isLiked,
+        is_lossless = isLossless,
+        sourceId = sourceId
+    )
+}
+
+@Keep
+data class VibeCluster(
+    @SerializedName("cluster_id") val clusterId: String = "",
+    @SerializedName("title") val title: String = "",
+    @SerializedName("subtitle") val subtitle: String = "",
+    @SerializedName("top_tags") val topTags: List<VibeTag> = emptyList(),
+    @SerializedName("track_count") val trackCount: Int = 0,
+    @SerializedName("track_ids") val trackIds: List<String> = emptyList(),
+    @SerializedName("preview_tracks") val previewTracks: List<VibeTrackItem> = emptyList()
+)
+
+@Keep
+data class VibeClustersResponse(
+    @SerializedName("clusters") val clusters: List<VibeCluster> = emptyList(),
+    @SerializedName("total_liked") val totalLiked: Int = 0,
+    @SerializedName("clustered") val clustered: Int = 0,
+    @SerializedName("k") val k: Int = 0,
+    @SerializedName("cached") val cached: Boolean = false,
+    @SerializedName("latency_ms") val latencyMs: Long = 0L
+)
+
+@Keep
+data class VibeClusterTracksResponse(
+    @SerializedName("cluster_id") val clusterId: String = "",
+    @SerializedName("title") val title: String = "",
+    @SerializedName("scope") val scope: String = "library",
+    @SerializedName("tracks") val tracks: List<VibeTrackItem> = emptyList(),
+    @SerializedName("count") val count: Int = 0,
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("limit") val limit: Int = 30,
+    @SerializedName("offset") val offset: Int = 0,
+    @SerializedName("has_more") val hasMore: Boolean = false
 )

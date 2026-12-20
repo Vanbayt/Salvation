@@ -4,15 +4,38 @@ object CoverUtils {
     private const val DEFAULT_BACKEND_HOST = "http://185.196.41.31"
 
     /**
+     * Resolves a track cover string that may be a remote URL, a backend-relative path ("/covers/..."),
+     * or a local device file path ("/data/user/0/...").
+     */
+    fun resolveCoverUrl(rawCover: String?): String? {
+        if (rawCover.isNullOrBlank()) return null
+        val trimmed = rawCover.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("file://", ignoreCase = true) ||
+                trimmed.startsWith("content://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("/data/", ignoreCase = true) ||
+                trimmed.startsWith("/storage/", ignoreCase = true) ||
+                trimmed.startsWith("/sdcard/", ignoreCase = true) ||
+                trimmed.contains("/salvation_downloads/") -> "file://$trimmed"
+            trimmed.startsWith("/") -> "$DEFAULT_BACKEND_HOST$trimmed"
+            else -> trimmed
+        }
+    }
+
+    /**
      * Normalizes and upgrades cover image URLs to high quality (1000x1000).
-     * - Fixes relative backend URLs starting with "/"
+     * - Fixes relative backend URLs starting with "/" while preserving local file paths
      * - If a cover URL contains yt3.googleusercontent.com or lh3.googleusercontent.com and has `=w...-h...`,
      *   ensures it requests high-res `=w1000-h1000-l90-rj` (or `=s1000`).
      * - Upgrades Deezer CDN covers to 1000x1000.
      */
     fun upgradeCoverQuality(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        var formatted = if (url.startsWith("/")) "$DEFAULT_BACKEND_HOST$url" else url
+        var formatted = resolveCoverUrl(url) ?: return null
+        if (formatted.startsWith("file://", ignoreCase = true)) {
+            return formatted
+        }
 
         // Google User Content (YouTube Music / Google / YouTube channel cover art)
         if (formatted.contains("yt3.googleusercontent.com") || formatted.contains("lh3.googleusercontent.com")) {

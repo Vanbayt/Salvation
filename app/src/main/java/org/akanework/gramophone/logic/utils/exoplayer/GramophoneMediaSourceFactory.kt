@@ -377,50 +377,10 @@ private val streamingOkHttpClient: okhttp3.OkHttpClient by lazy {
         .followRedirects(true)
         .followSslRedirects(true)
         .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-        .addNetworkInterceptor { chain ->
-            val orig = chain.request()
-            val host = orig.url.host
-            if (host.contains("googlevideo.com")) {
-                val ua = ClientTrackResolver.getUserAgentForUrl(orig.url.toString())
-                val builder = orig.newBuilder()
-                    .removeHeader("Authorization")
-                    .removeHeader("Referer")
-                    .removeHeader("Origin")
-                    .removeHeader("Cookie")
-                    .header("User-Agent", ua)
-
-                // 🔥 CRITICAL CDN RULE: Google Video CDN returns 403 on open-ended ranges or ranges > 1MB.
-                // Must always provide a strictly bounded Range: bytes=start-end with max chunk size 512 KB (524287 bytes).
-                val existingRange = orig.header("Range")
-                if (existingRange == null) {
-                    builder.header("Range", "bytes=0-524287")
-                } else if (existingRange.startsWith("bytes=")) {
-                    val rangeBody = existingRange.removePrefix("bytes=").trim()
-                    val dashIdx = rangeBody.indexOf('-')
-                    if (dashIdx != -1) {
-                        val startStr = rangeBody.substring(0, dashIdx).trim()
-                        val endStr = rangeBody.substring(dashIdx + 1).trim()
-                        val start = startStr.toLongOrNull() ?: 0L
-                        val end = endStr.toLongOrNull()
-                        val clampedEnd = if (end == null || (end - start) >= 524288L) {
-                            start + 524287L
-                        } else {
-                            end
-                        }
-                        builder.header("Range", "bytes=$start-$clampedEnd")
-                    } else {
-                        builder.header("Range", "bytes=0-524287")
-                    }
-                }
-                chain.proceed(builder.build())
-            } else {
-                chain.proceed(orig)
-            }
-        }
-        .connectionPool(okhttp3.ConnectionPool(5, 5, java.util.concurrent.TimeUnit.MINUTES))
-        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(5, 30, java.util.concurrent.TimeUnit.SECONDS))
+        .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 }
@@ -466,6 +426,24 @@ internal class AuthenticatedDataSource(
     private var totalLengthRequested = 0L
     private var totalBytesReadInStream = 0L
     private var knownTotalLength = 0L
+    private var eofReconnectCount = 0
+
+    private fun extractTotalLengthFromHeaders(respHeaders: Map<String, List<String>>, position: Long): Long {
+        val crHeader = respHeaders.entries.find { it.key.equals("Content-Range", ignoreCase = true) }?.value?.firstOrNull() ?: ""
+        if (crHeader.isNotEmpty()) {
+            val m = Regex("/(\\d+)").find(crHeader)
+            if (m != null && m.groupValues.size > 1) {
+                val parsed = m.groupValues[1].toLongOrNull() ?: 0L
+                if (parsed > 0L) return parsed
+            }
+        }
+        val clHeader = respHeaders.entries.find { it.key.equals("Content-Length", ignoreCase = true) }?.value?.firstOrNull()
+        val clVal = clHeader?.toLongOrNull() ?: 0L
+        if (clVal > 0L) {
+            return if (position > 0L) position + clVal else clVal
+        }
+        return 0L
+    }
 
     override fun addTransferListener(transferListener: TransferListener) {
         if (!transferListeners.contains(transferListener)) {
@@ -476,6 +454,13 @@ internal class AuthenticatedDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         val startTime = System.currentTimeMillis()
+        // Reset per-open state so reused DataSource instances never leak stale total length across tracks
+        knownTotalLength = 0L
+        totalBytesReadInStream = 0L
+        eofReconnectCount = 0
+        currentStreamPosition = dataSpec.position
+        totalLengthRequested = dataSpec.length
+
         val targetUri = ClientTrackResolver.resolveStreamUrl(context, dataSpec.uri)
         var specToUse = if (targetUri != dataSpec.uri) {
             dataSpec.buildUpon().setUri(targetUri).build()
@@ -489,23 +474,13 @@ internal class AuthenticatedDataSource(
         // 1. Подставляем токен авторизации ТОЛЬКО для нашего сервера 185.196.41.31
         val targetHost = targetUri.host ?: ""
         val isOurBackend = targetHost == "185.196.41.31"
-        val isGoogleVideo = targetHost.contains("googlevideo.com")
 
-        if (isGoogleVideo) {
-            newHeaders.remove("Authorization")
-            newHeaders.remove("Referer")
-            newHeaders.remove("Origin")
-            newHeaders.remove("Cookie")
-            newHeaders["User-Agent"] = ClientTrackResolver.getUserAgentForUrl(targetUri.toString())
-        } else if (isOurBackend) {
+        if (isOurBackend) {
             if (token != null) {
                 newHeaders["Authorization"] = "Bearer $token"
             }
         } else {
             newHeaders.remove("Authorization")
-            newHeaders["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
-            newHeaders["Referer"] = "https://music.youtube.com/"
-            newHeaders["Origin"] = "https://music.youtube.com"
         }
 
         // 2. Continuous streaming mode
@@ -544,35 +519,62 @@ internal class AuthenticatedDataSource(
 
                 val bytesRemaining = activeDataSource.open(newSpec)
                 val elapsed = System.currentTimeMillis() - startTime
+                val isLocalFile = targetUri.scheme.equals("file", ignoreCase = true) ||
+                    targetUri.scheme.equals("content", ignoreCase = true)
 
-                // 🔍 ДЕТАЛЬНАЯ ДИАГНОСТИКА YOUTUBE CDN
+                // 🔍 РАЗДЕЛЬНАЯ ДИАГНОСТИКА: локальный оффлайн-файл vs stream-proxy (/stream/{id}) vs внешний CDN
                 try {
-                    val queryStr = targetUri.query ?: ""
-                    val hasRatebypass = queryStr.contains("ratebypass=yes")
-                    val cver = targetUri.getQueryParameter("cver") ?: "none"
-                    val rn = targetUri.getQueryParameter("rn") ?: "none"
-                    val expire = targetUri.getQueryParameter("expire")?.toLongOrNull() ?: 0L
-                    val nowSec = System.currentTimeMillis() / 1000L
-                    val expireDiffSec = expire - nowSec
-
-                    val respHeaders = activeDataSource.responseHeaders
-                    val serverHeader = respHeaders.entries.find { it.key.equals("Server", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
-                    val googStat = respHeaders.entries.find { it.key.equals("X-Goog-Stat", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
-                    val googBackoff = respHeaders.entries.find { it.key.equals("X-Goog-Backoff", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
-                    val contentType = respHeaders.entries.find { it.key.equals("Content-Type", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
-
-                    val crHeader = respHeaders.entries.find { it.key.equals("Content-Range", ignoreCase = true) }?.value?.firstOrNull() ?: ""
-                    if (crHeader.isNotEmpty()) {
-                        val m = Regex("/(\\d+)").find(crHeader)
-                        if (m != null && m.groupValues.size > 1) {
-                            knownTotalLength = m.groupValues[1].toLongOrNull() ?: 0L
+                    if (isLocalFile) {
+                        val fileLen = targetUri.path?.let { p -> java.io.File(p).takeIf { it.exists() }?.length() } ?: 0L
+                        if (fileLen > 0L) {
+                            knownTotalLength = fileLen
+                        } else if (bytesRemaining > 0L) {
+                            knownTotalLength = dataSpec.position + bytesRemaining
                         }
-                    }
+                        org.akanework.gramophone.logic.utils.PlaybackLogger.log(
+                            "OFFLINE_LOCAL_OPEN",
+                            "Local file opened in ${elapsed}ms for track '$trackIdStr' | TotalLen: ${knownTotalLength}b"
+                        )
+                    } else {
+                        val respHeaders = activeDataSource.responseHeaders
+                        val contentType = respHeaders.entries.find { it.key.equals("Content-Type", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
 
-                    val diagMsg = "Host: $targetHost | HasRatebypass: $hasRatebypass | Cver: $cver | Rn: $rn | ExpireSecLeft: ${expireDiffSec}s | OpenTime: ${elapsed}ms | TotalLen: ${knownTotalLength}b | Server: $serverHeader | ContentType: $contentType | GoogStat: $googStat | Backoff: $googBackoff"
-                    org.akanework.gramophone.logic.utils.PlaybackLogger.log("STREAM_CDN_DIAG", diagMsg)
-                    if (trackIdLong != null) {
-                        ClientTrackResolver.sendTelemetryDirect("STREAM_CDN_DIAG", trackIdLong, message = diagMsg)
+                        val totalFromHeaders = extractTotalLengthFromHeaders(respHeaders, dataSpec.position)
+                        if (totalFromHeaders > 0L) {
+                            knownTotalLength = totalFromHeaders
+                        }
+
+                        val isOurBackendStream = targetHost == "185.196.41.31" || targetUri.path?.startsWith("/stream/") == true
+                        if (isOurBackendStream) {
+                            val provider = respHeaders.entries.find { it.key.equals("X-Audio-Provider", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+                            val codec = respHeaders.entries.find { it.key.equals("X-Audio-Codec", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+                            val formatId = respHeaders.entries.find { it.key.equals("X-Audio-Format-Id", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+                            val quality = respHeaders.entries.find { it.key.equals("X-Audio-Quality", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+
+                            val proxyDiagMsg = "Host: $targetHost | Provider: $provider | Codec: $codec | FormatId: $formatId | Quality: $quality | OpenTime: ${elapsed}ms | TotalLen: ${knownTotalLength}b | ContentType: $contentType"
+                            org.akanework.gramophone.logic.utils.PlaybackLogger.log("STREAM_PROXY_DIAG", proxyDiagMsg)
+                            if (trackIdLong != null) {
+                                ClientTrackResolver.sendTelemetryDirect("STREAM_PROXY_DIAG", trackIdLong, message = proxyDiagMsg)
+                            }
+                        } else {
+                            val queryStr = targetUri.query ?: ""
+                            val hasRatebypass = queryStr.contains("ratebypass=yes")
+                            val cver = targetUri.getQueryParameter("cver") ?: "none"
+                            val rn = targetUri.getQueryParameter("rn") ?: "none"
+                            val expire = targetUri.getQueryParameter("expire")?.toLongOrNull() ?: 0L
+                            val nowSec = System.currentTimeMillis() / 1000L
+                            val expireLabel = if (expire > 0L) "${expire - nowSec}s" else "n/a"
+
+                            val serverHeader = respHeaders.entries.find { it.key.equals("Server", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+                            val googStat = respHeaders.entries.find { it.key.equals("X-Goog-Stat", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+                            val googBackoff = respHeaders.entries.find { it.key.equals("X-Goog-Backoff", ignoreCase = true) }?.value?.firstOrNull() ?: "none"
+
+                            val cdnDiagMsg = "Host: $targetHost | HasRatebypass: $hasRatebypass | Cver: $cver | Rn: $rn | ExpireSecLeft: $expireLabel | OpenTime: ${elapsed}ms | TotalLen: ${knownTotalLength}b | Server: $serverHeader | ContentType: $contentType | GoogStat: $googStat | Backoff: $googBackoff"
+                            org.akanework.gramophone.logic.utils.PlaybackLogger.log("STREAM_CDN_DIAG", cdnDiagMsg)
+                            if (trackIdLong != null) {
+                                ClientTrackResolver.sendTelemetryDirect("STREAM_CDN_DIAG", trackIdLong, message = cdnDiagMsg)
+                            }
+                        }
                     }
                 } catch (_: Exception) {}
 
@@ -611,67 +613,40 @@ internal class AuthenticatedDataSource(
                 }
                 return remainingToReturn
             } catch (e: Exception) {
+                if (e is ClientTrackResolver.OfflineOnlyBlockedException ||
+                    targetUri.scheme.equals("file", ignoreCase = true) ||
+                    targetUri.scheme.equals("content", ignoreCase = true)) {
+                    throw e
+                }
                 lastException = e
                 val elapsed = System.currentTimeMillis() - startTime
 
-                // 🔥 INSTANT FALLBACK TO DIRECT CLIENT STREAM IF SERVER FAILED
-                if (targetHost == "185.196.41.31" && trackIdLong != null) {
-                    val directUrl = ClientTrackResolver.getDirectStreamUrl(trackIdLong)
-                    if (!directUrl.isNullOrEmpty()) {
-                        org.akanework.gramophone.logic.utils.PlaybackLogger.log(
-                            "STREAM_FAILOVER_DIRECT",
-                            "Server stream failed on 185.196.41.31 (${e.javaClass.simpleName}: ${e.message}). Instant failover to direct client stream on phone!"
-                        )
-                        isChunkedMode = true
-                        val chunkLen = if (totalLengthRequested != androidx.media3.common.C.LENGTH_UNSET.toLong() && totalLengthRequested < CHUNK_SIZE_BYTES) totalLengthRequested else CHUNK_SIZE_BYTES
-                        val directSpec = baseSpec.buildUpon()
-                            .setUri(Uri.parse(directUrl))
-                            .setHttpRequestHeaders(emptyMap())
-                            .setPosition(currentStreamPosition)
-                            .setLength(chunkLen)
-                            .build()
-                        try {
-                            try {
-                                activeDataSource.close()
-                            } catch (_: Exception) {}
-                            activeDataSource = createDelegate()
-                            activeSpecToUse = directSpec
-                            originalDataSpec = directSpec.buildUpon().setLength(androidx.media3.common.C.LENGTH_UNSET.toLong()).build()
-                            val freshBytes = activeDataSource.open(directSpec)
-                            org.akanework.gramophone.logic.utils.PlaybackLogger.log(
-                                "STREAM_FAILOVER_DIRECT_SUCCESS",
-                                "Direct client stream connected in failover! Playing directly from phone IP"
-                            )
-                            org.akanework.gramophone.logic.utils.SmartPlaybackManager.extendTimeoutOnStreamOpened()
-                            org.akanework.gramophone.logic.utils.SmartPlaybackManager.resetConsecutiveFailures()
-                            return freshBytes
-                        } catch (directEx: Exception) {
-                            org.akanework.gramophone.logic.utils.PlaybackLogger.log("STREAM_FAILOVER_DIRECT_ERR", "Direct fallback failed: ${directEx.message}")
-                        }
-                    }
-                }
-
+                // 1. Retry on transient HTTP/IO errors
                 if (attempt <= maxRetries && (e is java.io.IOException || e is androidx.media3.datasource.HttpDataSource.HttpDataSourceException)) {
                     org.akanework.gramophone.logic.utils.PlaybackLogger.log(
                         "STREAM_RETRY",
-                        "Retrying stream open (Attempt $attempt/$maxRetries) with fresh URL resolution after error: ${e.javaClass.simpleName} - ${e.message}"
+                        "Retrying stream open (Attempt $attempt/$maxRetries) after error: ${e.javaClass.simpleName} - ${e.message}"
                     )
 
                     val effectiveTrackId = ClientTrackResolver.findTrackIdForUri(dataSpec.uri) ?: trackIdStr
-                    val freshUri = ClientTrackResolver.resolveStreamUrl(context, dataSpec.uri, forceRefresh = true)
+                    // Evict potentially dead pooled keep-alive sockets before retrying
+                    try {
+                        streamingOkHttpClient.connectionPool.evictAll()
+                    } catch (_: Exception) {}
+
+                    val freshUri = if (targetHost == "185.196.41.31" && (targetUri.path?.startsWith("/stream/") == true)) {
+                        targetUri
+                    } else {
+                        ClientTrackResolver.resolveStreamUrl(context, dataSpec.uri, forceRefresh = false)
+                    }
                     val freshHost = freshUri.host ?: ""
                     val freshHeaders = specToUse.httpRequestHeaders.toMutableMap()
-                    if (freshHost.contains("googlevideo.com")) {
-                        freshHeaders.remove("Authorization")
-                        freshHeaders.remove("Referer")
-                        freshHeaders.remove("Origin")
-                        freshHeaders.remove("Cookie")
-                        freshHeaders["User-Agent"] = ClientTrackResolver.getUserAgentForUrl(freshUri.toString())
+                    if (freshHost == "185.196.41.31") {
+                        if (token != null) {
+                            freshHeaders["Authorization"] = "Bearer $token"
+                        }
                     } else {
                         freshHeaders.remove("Authorization")
-                        freshHeaders["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
-                        freshHeaders["Referer"] = "https://music.youtube.com/"
-                        freshHeaders["Origin"] = "https://music.youtube.com"
                     }
                     val retrySpec = specToUse.buildUpon()
                         .setUri(freshUri)
@@ -685,16 +660,27 @@ internal class AuthenticatedDataSource(
                         try {
                             activeDataSource.close()
                         } catch (_: Exception) {}
+                        knownTotalLength = 0L
                         activeDataSource = createDelegate()
 
                         val freshBytes = activeDataSource.open(retrySpec)
+                        val retryTotal = extractTotalLengthFromHeaders(activeDataSource.responseHeaders, currentStreamPosition)
+                        if (retryTotal > 0L) {
+                            knownTotalLength = retryTotal
+                        }
                         org.akanework.gramophone.logic.utils.PlaybackLogger.log(
                             "STREAM_RETRY_SUCCESS",
-                            "Retry $attempt succeeded! Stream opened for track '$effectiveTrackId' on host '$freshHost'"
+                            "Retry $attempt succeeded! Stream opened for track '$effectiveTrackId' on host '$freshHost' | TotalLen: $knownTotalLength"
                         )
                         org.akanework.gramophone.logic.utils.SmartPlaybackManager.extendTimeoutOnStreamOpened()
                         org.akanework.gramophone.logic.utils.SmartPlaybackManager.resetConsecutiveFailures()
-                        return freshBytes
+                        return if (totalLengthRequested != androidx.media3.common.C.LENGTH_UNSET.toLong()) {
+                            totalLengthRequested
+                        } else if (knownTotalLength > 0L) {
+                            knownTotalLength - currentStreamPosition
+                        } else {
+                            freshBytes
+                        }
                     } catch (retryEx: Exception) {
                         lastException = retryEx
                     }
@@ -718,9 +704,10 @@ internal class AuthenticatedDataSource(
         try {
             var bytes = activeDataSource.read(buffer, offset, length)
 
-            // 🔥 SEAMLESS CHUNK ADVANCE: When reaching end of current 512KB bounded chunk, open next chunk!
+            // 🔥 SEAMLESS CHUNK ADVANCE: Only reconnect on premature EOF when exact total length is known
             if (bytes == androidx.media3.common.C.RESULT_END_OF_INPUT || bytes <= 0) {
-                if (knownTotalLength <= 0L || currentStreamPosition < knownTotalLength) {
+                if (knownTotalLength > 0L && currentStreamPosition < knownTotalLength && eofReconnectCount < 2) {
+                    eofReconnectCount++
                     try {
                         activeDataSource.close()
                     } catch (_: Exception) {}
@@ -741,6 +728,7 @@ internal class AuthenticatedDataSource(
             val readTime = System.currentTimeMillis() - t0
 
             if (bytes > 0) {
+                eofReconnectCount = 0
                 totalBytesReadInStream += bytes
                 currentStreamPosition += bytes
             }
@@ -813,6 +801,11 @@ internal class AuthenticatedDataSource(
         isChunkedMode = false
         originalDataSpec = null
         activeSpecToUse = null
+        knownTotalLength = 0L
+        totalBytesReadInStream = 0L
+        currentStreamPosition = 0L
+        totalLengthRequested = 0L
+        eofReconnectCount = 0
         try {
             activeDataSource.close()
         } catch (_: Exception) {}

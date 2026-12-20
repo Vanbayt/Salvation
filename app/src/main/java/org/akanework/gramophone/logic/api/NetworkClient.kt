@@ -66,4 +66,65 @@ object NetworkClient {
         }
         return retrofit!!.create(GramophoneApi::class.java)
     }
+
+    /**
+     * Загружает весь список избранного постранично (сервер ограничивает limit до 200 на страницу),
+     * чтобы при размере медиатеки > 200 (например, 1391 трек) клиенты получали полную коллекцию без обрезки.
+     */
+    fun fetchAllFavorites(
+        context: Context,
+        query: String? = null,
+        sortMode: String = "newest",
+        startSkip: Int = 0,
+        pageSize: Int = 200
+    ): List<Track> {
+        val api = getApi(context)
+        val effectivePageSize = pageSize.coerceIn(1, 200)
+        val result = mutableListOf<Track>()
+        val seenIds = HashSet<String>()
+        var skip = startSkip.coerceAtLeast(0)
+
+        for (pageIndex in 0 until 200) {
+            val response = api.getFavorites(
+                skip = skip,
+                limit = effectivePageSize,
+                query = query,
+                sortMode = sortMode
+            ).execute()
+
+            if (!response.isSuccessful) {
+                break
+            }
+
+            val page = response.body().orEmpty()
+            if (page.isEmpty()) {
+                break
+            }
+
+            var addedAny = false
+            for (track in page) {
+                if (seenIds.add(track.id)) {
+                    result.add(track)
+                    addedAny = true
+                }
+            }
+            if (!addedAny) {
+                break
+            }
+
+            skip += page.size
+            val totalCount = response.headers()["X-Total-Count"]?.toIntOrNull()
+            val hasMoreHeader = response.headers()["X-Has-More"]?.lowercase()
+            if (hasMoreHeader == "false") {
+                break
+            }
+            if (totalCount != null && skip >= totalCount) {
+                break
+            }
+            if (page.size < effectivePageSize && hasMoreHeader != "true") {
+                break
+            }
+        }
+        return result
+    }
 }
