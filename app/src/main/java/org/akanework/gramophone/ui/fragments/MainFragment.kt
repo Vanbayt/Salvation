@@ -6,11 +6,24 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.platform.LocalContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import org.akanework.gramophone.ui.components.AnimatedListItem
+import org.akanework.gramophone.ui.components.ProvideInitialEntranceScope
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
+import org.akanework.gramophone.ui.components.motion.rememberExpressiveMorphShape
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,10 +55,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.HistoryManager
 import org.akanework.gramophone.logic.api.Album
@@ -154,6 +171,7 @@ class MainFragment : Fragment() {
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
+                ProvideInitialEntranceScope {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -163,7 +181,7 @@ class MainFragment : Fragment() {
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     // 0. TOP APP BAR (Только Salvation + иконки поиска и настроек)
-                    item {
+                    item(key = "home_topbar") {
                         ExpressiveTopAppBar(
                             onSearchClick = {
                                 (requireActivity() as MainActivity).switchTab(AppTab.SEARCH)
@@ -175,11 +193,8 @@ class MainFragment : Fragment() {
                     }
 
                     // 1. HERO TITLE & FLOATING PLAY BUTTON ("Your Mix" Style with dynamic mood)
-                    item {
-                        AnimatedVisibility(
-                            visible = isVisible,
-                            enter = fadeIn(tween(400)) + slideInVertically(tween(500)) { it / 3 }
-                        ) {
+                    item(key = "home_hero") {
+                        AnimatedListItem(index = 0, saveKey = "home_hero") {
                             ExpressiveYourMixHeroHeader(
                                 tracksCount = favoriteTracksState.value.size,
                                 selectedPreset = selectedPreset,
@@ -199,11 +214,8 @@ class MainFragment : Fragment() {
 
                     // 1.2. MATERIAL 3 EXPRESSIVE MOOD PILLS
                     if (contextPresetsState.value.isNotEmpty()) {
-                        item {
-                            AnimatedVisibility(
-                                visible = isVisible,
-                                enter = fadeIn(tween(450)) + slideInVertically(tween(550)) { it / 3 }
-                            ) {
+                        item(key = "home_mood_pills") {
+                            AnimatedListItem(index = 1, saveKey = "home_mood_pills") {
                                 ExpressiveMoodPillsRow(
                                     presets = contextPresetsState.value,
                                     selectedPreset = selectedPreset,
@@ -217,11 +229,8 @@ class MainFragment : Fragment() {
                     }
 
                     // 2. BENTO QUICK ACCESS (Симметричный 2x2 грид быстрого доступа)
-                    item {
-                        AnimatedVisibility(
-                            visible = isVisible,
-                            enter = fadeIn(tween(600)) + slideInVertically(tween(700)) { it / 3 }
-                        ) {
+                    item(key = "home_bento") {
+                        AnimatedListItem(index = 2, saveKey = "home_bento") {
                             ExpressiveBentoGrid(
                                 favoritesCount = favoriteTracksState.value.size,
                                 albumsCount = favoriteAlbumsState.value.size,
@@ -249,13 +258,10 @@ class MainFragment : Fragment() {
                         }
                     }
 
-                    // 3. STATS HIGHLIGHTS (Компактные блоки статистики за неделю: не сплошной Hero, а несколько мелких)
+                    // 3. STATS HIGHLIGHTS (Компактные блоки статистики за неделю)
                     if (statsSummaryState.value != null && (statsSummaryState.value?.totalPlaysCount ?: 0L) > 0L) {
-                        item {
-                            AnimatedVisibility(
-                                visible = isVisible,
-                                enter = fadeIn(tween(650)) + slideInVertically(tween(750)) { it / 3 }
-                            ) {
+                        item(key = "home_stats_highlights") {
+                            AnimatedListItem(index = 3, saveKey = "home_stats_highlights") {
                                 ExpressiveHomeStatsSection(
                                     summary = statsSummaryState.value,
                                     onOpenStats = {
@@ -268,11 +274,8 @@ class MainFragment : Fragment() {
 
                     // 4. НЕДАВНО ИГРАЛО / ИЗБРАННЫЕ ТРЕКИ С ЖИВЫМ ЭКВАЛАЙЗЕРОМ
                     if (recentOrFavoriteTracks.isNotEmpty()) {
-                        item {
-                            AnimatedVisibility(
-                                visible = isVisible,
-                                enter = fadeIn(tween(700)) + slideInVertically(tween(800)) { it / 3 }
-                            ) {
+                        item(key = "home_quick_tracks") {
+                            AnimatedListItem(index = 4, saveKey = "home_quick_tracks") {
                                 ExpressiveQuickTracksSection(
                                     title = if (historyTracksState.value.isNotEmpty()) "Недавно играло" else "Избранные треки в фокусе",
                                     tracks = recentOrFavoriteTracks,
@@ -288,11 +291,8 @@ class MainFragment : Fragment() {
 
                     // 5. НЕДАВНО В ЭФИРЕ (АЛЬБОМЫ)
                     if (historyAlbumsState.value.isNotEmpty()) {
-                        item {
-                            AnimatedVisibility(
-                                visible = isVisible,
-                                enter = fadeIn(tween(800)) + slideInVertically(tween(900)) { it / 3 }
-                            ) {
+                        item(key = "home_history_albums") {
+                            AnimatedListItem(index = 5, saveKey = "home_history_albums") {
                                 SectionWithCarousel(
                                     title = "Недавно в эфире",
                                     items = historyAlbumsState.value,
@@ -304,11 +304,8 @@ class MainFragment : Fragment() {
 
                     // 6. ВАШИ АЛЬБОМЫ
                     if (favoriteAlbumsState.value.isNotEmpty()) {
-                        item {
-                            AnimatedVisibility(
-                                visible = isVisible,
-                                enter = fadeIn(tween(900)) + slideInVertically(tween(1000)) { it / 3 }
-                            ) {
+                        item(key = "home_fav_albums") {
+                            AnimatedListItem(index = 5, saveKey = "home_fav_albums") {
                                 SectionWithCarousel(
                                     title = "Альбомы в коллекции",
                                     items = favoriteAlbumsState.value,
@@ -320,11 +317,8 @@ class MainFragment : Fragment() {
 
                     // 7. ВАШИ АРТИСТЫ
                     if (favoriteArtistsState.value.isNotEmpty()) {
-                        item {
-                            AnimatedVisibility(
-                                visible = isVisible,
-                                enter = fadeIn(tween(1000)) + slideInVertically(tween(1100)) { it / 3 }
-                            ) {
+                        item(key = "home_fav_artists") {
+                            AnimatedListItem(index = 5, saveKey = "home_fav_artists") {
                                 SectionWithCarouselArtist(
                                     title = "Любимые артисты",
                                     items = favoriteArtistsState.value,
@@ -335,11 +329,8 @@ class MainFragment : Fragment() {
                     }
 
                     // 8. СТАТИСТИКА МЕДИАТЕКИ (PixelPlayer Inspired Overview)
-                    item {
-                        AnimatedVisibility(
-                            visible = isVisible,
-                            enter = fadeIn(tween(1100)) + slideInVertically(tween(1200)) { it / 3 }
-                        ) {
+                    item(key = "home_stats_overview") {
+                        AnimatedListItem(index = 5, saveKey = "home_stats_overview") {
                             StatsOverviewCard(
                                 tracksCount = favoriteTracksState.value.size,
                                 albumsCount = favoriteAlbumsState.value.size,
@@ -350,6 +341,7 @@ class MainFragment : Fragment() {
                             )
                         }
                     }
+                }
                 }
             }
             }
@@ -381,10 +373,12 @@ class MainFragment : Fragment() {
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalIconButton(
+                ExpressiveFilledTonalIconButton(
                     onClick = onSearchClick,
                     modifier = Modifier.size(46.dp),
-                    shape = CircleShape,
+                    restingCorner = 23.dp,
+                    pressedCorner = 12.dp,
+                    pressedScale = 1.08f,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         contentColor = MaterialTheme.colorScheme.primary,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -397,10 +391,12 @@ class MainFragment : Fragment() {
                     )
                 }
 
-                FilledTonalIconButton(
+                ExpressiveFilledTonalIconButton(
                     onClick = onSettingsClick,
                     modifier = Modifier.size(46.dp),
-                    shape = CircleShape,
+                    restingCorner = 23.dp,
+                    pressedCorner = 12.dp,
+                    pressedScale = 1.08f,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         contentColor = MaterialTheme.colorScheme.primary,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -439,26 +435,47 @@ class MainFragment : Fragment() {
                     else -> Icons.Rounded.GraphicEq
                 }
 
+                val pillInteraction = remember { MutableInteractionSource() }
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                    animationSpec = SalvationMotion.fastEffectsColor(),
+                    label = "moodPillBg"
+                )
+                val pillFg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = SalvationMotion.fastEffectsColor(),
+                    label = "moodPillFg"
+                )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    else Color.White.copy(alpha = 0.08f),
+                    animationSpec = SalvationMotion.fastEffectsColor(),
+                    label = "moodPillBorder"
+                )
+                val selectedScale = animateFloatAsState(
+                    targetValue = if (isSelected) 1.03f else 1f,
+                    animationSpec = SalvationMotion.fastSpatialFloat(),
+                    label = "moodSelectedScale"
+                )
+
                 Surface(
                     onClick = { onSelect(preset) },
                     shape = CircleShape,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
-                    },
-                    contentColor = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    border = if (isSelected) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                    } else {
-                        BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                    },
+                    color = pillBg,
+                    contentColor = pillFg,
+                    border = BorderStroke(1.dp, pillBorder),
                     shadowElevation = if (isSelected) 3.dp else 0.dp,
-                    modifier = Modifier.height(38.dp)
+                    interactionSource = pillInteraction,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .graphicsLayer {
+                            val s = selectedScale.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .expressivePressScale(pillInteraction, pressedScale = 0.93f)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -716,38 +733,51 @@ class MainFragment : Fragment() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                Text(
-                    text = displayTitle,
-                    style = MaterialTheme.typography.displayMedium.copy(
-                        fontWeight = FontWeight.Black,
-                        lineHeight = 44.sp,
-                        letterSpacing = (-1.2).sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = displaySubtitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 18.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                AnimatedContent(
+                    targetState = displayTitle to displaySubtitle,
+                    transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.97f) },
+                    label = "heroMoodTitle"
+                ) { (title, subtitle) ->
+                    Column {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                fontWeight = FontWeight.Black,
+                                lineHeight = 44.sp,
+                                letterSpacing = (-1.2).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 18.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
-            // Big Floating Play Button (From Reference Screen)
+            // Big Floating Play Button with M3 Expressive expand-on-press + corner morph
+            val heroPlayInteraction = remember { MutableInteractionSource() }
+            val heroPlayShape = rememberExpressiveMorphShape(heroPlayInteraction, restingCorner = 38.dp, pressedCorner = 18.dp, spec = SalvationMotion.playfulSpatialDp())
             Surface(
                 onClick = onPlayClick,
-                shape = CircleShape,
+                shape = heroPlayShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 shadowElevation = 8.dp,
                 tonalElevation = 6.dp,
-                modifier = Modifier.size(76.dp)
+                interactionSource = heroPlayInteraction,
+                modifier = Modifier
+                    .size(76.dp)
+                    .expressivePressScale(heroPlayInteraction, pressedScale = 1.07f, spec = SalvationMotion.playfulSpatialFloat())
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -865,7 +895,7 @@ class MainFragment : Fragment() {
                     .fillMaxWidth()
                     .padding(bottom = 12.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenStats),
+                    .expressiveClickable(pressedScale = 0.97f, onClick = onOpenStats),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -910,14 +940,17 @@ class MainFragment : Fragment() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Блок 1: Время / Треки
+                val stat1Interaction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = onOpenStats,
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 1.dp,
+                    interactionSource = stat1Interaction,
                     modifier = Modifier
                         .weight(1f)
                         .height(90.dp)
+                        .expressivePressScale(stat1Interaction, pressedScale = 0.95f)
                 ) {
                     Column(
                         modifier = Modifier
@@ -969,14 +1002,17 @@ class MainFragment : Fragment() {
 
                 // Блок 2: Топ артист
                 if (topArtist != null) {
+                    val stat2Interaction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = onOpenStats,
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 1.dp,
+                        interactionSource = stat2Interaction,
                         modifier = Modifier
                             .weight(1f)
                             .height(90.dp)
+                            .expressivePressScale(stat2Interaction, pressedScale = 0.95f)
                     ) {
                         Column(
                             modifier = Modifier
@@ -1029,14 +1065,17 @@ class MainFragment : Fragment() {
 
                 // Блок 3: Топ трек
                 if (topTrack != null) {
+                    val stat3Interaction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = onOpenStats,
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 1.dp,
+                        interactionSource = stat3Interaction,
                         modifier = Modifier
                             .weight(1f)
                             .height(90.dp)
+                            .expressivePressScale(stat3Interaction, pressedScale = 0.95f)
                     ) {
                         Column(
                             modifier = Modifier
@@ -1101,12 +1140,17 @@ class MainFragment : Fragment() {
         onClick: () -> Unit,
         modifier: Modifier = Modifier
     ) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val cardShape = rememberExpressiveMorphShape(interactionSource, restingCorner = 22.dp, pressedCorner = 15.dp)
         Surface(
             onClick = onClick,
-            modifier = modifier.height(78.dp),
-            shape = RoundedCornerShape(22.dp),
+            modifier = modifier
+                .height(78.dp)
+                .expressivePressScale(interactionSource, pressedScale = 0.96f),
+            shape = cardShape,
             color = containerColor,
-            tonalElevation = 1.dp
+            tonalElevation = 1.dp,
+            interactionSource = interactionSource
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1179,15 +1223,20 @@ class MainFragment : Fragment() {
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
                         },
-                        animationSpec = tween(250),
+                        animationSpec = SalvationMotion.fastEffectsColor(),
                         label = "trackCardBg"
                     )
+                    val rowInteraction = remember { MutableInteractionSource() }
+                    val rowContext = LocalContext.current
 
                     Surface(
                         onClick = { onTrackClick(track) },
                         shape = RoundedCornerShape(20.dp),
                         color = cardBgColor,
-                        modifier = Modifier.fillMaxWidth()
+                        interactionSource = rowInteraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .expressivePressScale(rowInteraction, pressedScale = 0.97f)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1196,8 +1245,11 @@ class MainFragment : Fragment() {
                                 .padding(12.dp)
                         ) {
                             val coverUrl = if (track.cover?.startsWith("/") == true) "http://185.196.41.31${track.cover}" else track.cover
+                            val coverReq = remember(coverUrl, rowContext) {
+                                ImageRequest.Builder(rowContext).data(coverUrl).crossfade(220).build()
+                            }
                             AsyncImage(
-                                model = coverUrl,
+                                model = coverReq,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -1241,10 +1293,12 @@ class MainFragment : Fragment() {
                                     }
                                 }
                             } else {
-                                FilledTonalIconButton(
+                                ExpressiveFilledTonalIconButton(
                                     onClick = { onTrackClick(track) },
                                     modifier = Modifier.size(40.dp),
-                                    shape = CircleShape
+                                    restingCorner = 20.dp,
+                                    pressedCorner = 12.dp,
+                                    pressedScale = 1.1f
                                 ) {
                                     Icon(
                                         painter = painterResource(id = R.drawable.ic_play),
@@ -1274,19 +1328,28 @@ class MainFragment : Fragment() {
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(items, key = { it.id }) { album ->
+                    val ctx = LocalContext.current
                     Card(
                         modifier = Modifier
                             .width(172.dp)
                             .height(224.dp)
-                            .clickable { onItemClick(album) },
+                            .animateItem(
+                                fadeInSpec = SalvationMotion.fastEffectsFloat(),
+                                placementSpec = SalvationMotion.defaultSpatialIntOffset(),
+                                fadeOutSpec = SalvationMotion.fastEffectsFloat()
+                            )
+                            .expressiveClickable(pressedScale = 0.95f) { onItemClick(album) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                         shape = RoundedCornerShape(22.dp)
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             val coverUrl = if (album.cover?.startsWith("/") == true) "http://185.196.41.31${album.cover}" else album.cover
+                            val coverReq = remember(coverUrl, ctx) {
+                                ImageRequest.Builder(ctx).data(coverUrl).crossfade(220).build()
+                            }
                             AsyncImage(
-                                model = coverUrl,
+                                model = coverReq,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -1365,11 +1428,17 @@ class MainFragment : Fragment() {
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(items, key = { it.id }) { artist ->
+                    val ctx = LocalContext.current
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .width(108.dp)
-                            .clickable { onItemClick(artist) }
+                            .animateItem(
+                                fadeInSpec = SalvationMotion.fastEffectsFloat(),
+                                placementSpec = SalvationMotion.defaultSpatialIntOffset(),
+                                fadeOutSpec = SalvationMotion.fastEffectsFloat()
+                            )
+                            .expressiveClickable(pressedScale = 0.94f) { onItemClick(artist) }
                     ) {
                         Surface(
                             shape = CircleShape,
@@ -1378,8 +1447,11 @@ class MainFragment : Fragment() {
                             modifier = Modifier.size(100.dp)
                         ) {
                             val coverUrl = if (artist.cover?.startsWith("/") == true) "http://185.196.41.31${artist.cover}" else artist.cover
+                            val coverReq = remember(coverUrl, ctx) {
+                                ImageRequest.Builder(ctx).data(coverUrl).crossfade(220).build()
+                            }
                             AsyncImage(
-                                model = coverUrl,
+                                model = coverReq,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -1406,15 +1478,19 @@ class MainFragment : Fragment() {
         artistsCount: Int,
         onClick: () -> Unit
     ) {
+        val statsInteraction = remember { MutableInteractionSource() }
+        val statsShape = rememberExpressiveMorphShape(statsInteraction, restingCorner = 24.dp, pressedCorner = 18.dp)
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(24.dp),
+                .padding(horizontal = 20.dp)
+                .expressivePressScale(statsInteraction, pressedScale = 0.97f),
+            shape = statsShape,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            interactionSource = statsInteraction,
             onClick = onClick
         ) {
             Column(
@@ -1512,15 +1588,18 @@ class MainFragment : Fragment() {
     }
 
     private fun loadFavoriteTracks() {
-        NetworkClient.getApi(requireContext()).getFavorites(skip = 0, limit = 10000)
-            .enqueue(object : Callback<List<Track>> {
-                override fun onResponse(call: Call<List<Track>>, response: Response<List<Track>>) {
-                    if (isAdded && response.isSuccessful) {
-                        favoriteTracksState.value = response.body() ?: emptyList()
+        val safeContext = context?.applicationContext ?: return
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val tracks = NetworkClient.fetchAllFavorites(safeContext)
+                withContext(Dispatchers.Main) {
+                    if (isAdded) {
+                        favoriteTracksState.value = tracks
                     }
                 }
-                override fun onFailure(call: Call<List<Track>>, t: Throwable) {}
-            })
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun loadHistory() {
@@ -1583,37 +1662,38 @@ class MainFragment : Fragment() {
     }
 
     private fun playMyMix() {
+        val safeContext = context?.applicationContext ?: return
         isMixLoading = true
         Toast.makeText(context, "Собираем микс...", Toast.LENGTH_SHORT).show()
 
-        NetworkClient.getApi(requireContext()).getFavorites(skip = 0, limit = 10000)
-            .enqueue(object : Callback<List<Track>> {
-                override fun onResponse(call: Call<List<Track>>, response: Response<List<Track>>) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val tracks = NetworkClient.fetchAllFavorites(safeContext)
+                val shuffledTracks = if (tracks.isNotEmpty()) {
+                    org.akanework.gramophone.logic.utils.MixSessionSteerer.buildMyMixOrder(
+                        context = safeContext,
+                        tracks = tracks
+                    )
+                } else {
+                    emptyList()
+                }
+                withContext(Dispatchers.Main) {
                     isMixLoading = false
-                    if (isAdded && response.isSuccessful) {
-                        val tracks = response.body() ?: emptyList()
-                        if (tracks.isNotEmpty()) {
-                            val shuffledTracks = org.akanework.gramophone.logic.utils.ShuffleUtils.smartShuffle(
-                                items = tracks,
-                                getArtist = { it.artist },
-                                getAlbum = { it.album ?: "" },
-                                getId = { it.id },
-                                collectionKey = "my_mix",
-                                affinityProfile = org.akanework.gramophone.logic.utils.ShuffleUtils.getAffinityProfile(requireContext())
-                            )
-                            playTrack(shuffledTracks.first(), shuffledTracks, "Мой микс")
-                        } else {
-                            Toast.makeText(context, "Ваш список избранного пуст", Toast.LENGTH_SHORT).show()
-                        }
+                    if (!isAdded) return@withContext
+                    if (shuffledTracks.isNotEmpty()) {
+                        (activity as? MainActivity)?.getPlayer()?.shuffleModeEnabled = false
+                        playTrack(shuffledTracks.first(), shuffledTracks, "Мой микс")
                     } else {
-                        Toast.makeText(context, "Не удалось загрузить микс", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Ваш список избранного пуст", Toast.LENGTH_SHORT).show()
                     }
                 }
-                override fun onFailure(call: Call<List<Track>>, t: Throwable) {
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
                     isMixLoading = false
                     if (isAdded) Toast.makeText(context, "Ошибка сети", Toast.LENGTH_SHORT).show()
                 }
-            })
+            }
+        }
     }
 
     private fun loadContextPresets() {

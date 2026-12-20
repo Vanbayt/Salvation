@@ -120,7 +120,7 @@ object PixelWidgetManager {
                                 player.seekToNext()
                             }
                             ACTION_PIXEL_SHUFFLE -> {
-                                player.shuffleModeEnabled = !player.shuffleModeEnabled
+                                org.akanework.gramophone.logic.utils.ShuffleUtils.toggleShuffle(player, context)
                             }
                             ACTION_PIXEL_REPEAT -> {
                                 player.repeatMode = when (player.repeatMode) {

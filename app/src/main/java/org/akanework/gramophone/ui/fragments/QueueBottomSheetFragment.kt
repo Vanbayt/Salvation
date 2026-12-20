@@ -1,5 +1,7 @@
 package org.akanework.gramophone.ui.fragments
 
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -136,9 +139,11 @@ class QueueBottomSheetFragment : BottomSheetDialogFragment() {
                         isShuffle = isShuffle,
                         repeatMode = repeatMode,
                         onToggleShuffle = {
-                            val next = !(player?.shuffleModeEnabled ?: false)
-                            player?.shuffleModeEnabled = next
-                            isShuffle = next
+                            val p = player
+                            if (p != null) {
+                                val next = org.akanework.gramophone.logic.utils.ShuffleUtils.toggleShuffle(p, requireContext())
+                                isShuffle = next
+                            }
                         },
                         onToggleRepeat = {
                             val next = when (player?.repeatMode) {
@@ -296,8 +301,7 @@ fun DesktopQueueView(
         isShuffle = isShuffle,
         repeatMode = repeatMode,
         onToggleShuffle = {
-            val next = !player.shuffleModeEnabled
-            player.shuffleModeEnabled = next
+            val next = org.akanework.gramophone.logic.utils.ShuffleUtils.toggleShuffle(player, null)
             isShuffle = next
         },
         onToggleRepeat = {
@@ -471,9 +475,10 @@ private fun QueueScreenContent(
                     }
                 }
 
-                FilledTonalIconButton(
+                ExpressiveFilledTonalIconButton(
                     onClick = onClose,
-                    shape = CircleShape,
+                    restingCorner = 21.dp,
+                    pressedCorner = 11.dp,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = colors.surfaceContainerHigh,
                         contentColor = colors.onSurfaceVariant
@@ -498,11 +503,11 @@ private fun QueueScreenContent(
             ) {
                 val shuffleBg by animateColorAsState(
                     if (isShuffle) colors.primaryContainer else colors.surfaceContainerHigh,
-                    tween(200), label = "qShufBg"
+                    org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(), label = "qShufBg"
                 )
                 val shuffleFg by animateColorAsState(
                     if (isShuffle) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                    tween(200), label = "qShufFg"
+                    org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(), label = "qShufFg"
                 )
                 PillSegmentButton(
                     onClick = {
@@ -534,11 +539,11 @@ private fun QueueScreenContent(
                 val isLoop = repeatMode != Player.REPEAT_MODE_OFF
                 val loopBg by animateColorAsState(
                     if (isLoop) colors.secondaryContainer else colors.surfaceContainerHigh,
-                    tween(200), label = "qLoopBg"
+                    org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(), label = "qLoopBg"
                 )
                 val loopFg by animateColorAsState(
                     if (isLoop) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                    tween(200), label = "qLoopFg"
+                    org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(), label = "qLoopFg"
                 )
                 PillSegmentButton(
                     onClick = {
@@ -743,13 +748,27 @@ private fun QueueScreenContent(
                                 state = reorderableState,
                                 key = "up_next_${item.originalIndex}_${item.mediaItem.mediaId}"
                             ) { isDragging ->
-                                val scale by animateFloatAsState(if (isDragging) 1.02f else 1f, label = "scale")
+                                val scale = animateFloatAsState(
+                                    targetValue = if (isDragging) 1.03f else 1f,
+                                    animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialFloat(),
+                                    label = "queueDragScale"
+                                )
+                                val dragElev = animateDpAsState(
+                                    targetValue = if (isDragging) 10.dp else 0.dp,
+                                    animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialDp(),
+                                    label = "queueDragElev"
+                                )
 
                                 QueueTrackItem(
                                     mediaItem = item.mediaItem,
                                     positionNumber = index + 1,
                                     isHistory = false,
-                                    modifier = Modifier.scale(scale),
+                                    modifier = Modifier.graphicsLayer {
+                                        val s = scale.value
+                                        scaleX = s
+                                        scaleY = s
+                                        shadowElevation = dragElev.value.toPx()
+                                    },
                                     dragHandle = {
                                         Box(
                                             modifier = Modifier
@@ -1167,9 +1186,10 @@ private fun QueueTrackItem(
             }
 
             // Кнопка удаления из очереди
-            FilledTonalIconButton(
+            ExpressiveFilledTonalIconButton(
                 onClick = onRemove,
-                shape = CircleShape,
+                restingCorner = 18.dp,
+                pressedCorner = 10.dp,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = Color.Transparent,
                     contentColor = colors.onSurfaceVariant.copy(alpha = 0.6f)

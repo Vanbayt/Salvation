@@ -234,12 +234,14 @@ fun AudioFidelityBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Button(
+            org.akanework.gramophone.ui.components.motion.ExpressiveButton(
                 onClick = onDismiss,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
-                shape = RoundedCornerShape(16.dp),
+                restingCorner = 16.dp,
+                pressedCorner = 10.dp,
+                pressedScale = 1.03f,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary

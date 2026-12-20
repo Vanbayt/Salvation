@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,6 +45,8 @@ import org.akanework.gramophone.BuildConfig
 import org.akanework.gramophone.ui.MainActivity
 import java.io.File
 import org.akanework.gramophone.ui.components.AnimatedListItem
+import org.akanework.gramophone.ui.components.ProvideInitialEntranceScope
+import org.akanework.gramophone.ui.components.motion.ExpressiveTextButton
 import androidx.preference.PreferenceManager
 
 class SettingsFragment : BaseFragment(true) {
@@ -181,9 +184,11 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalIconButton(
+                org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
                     onClick = onBackClick,
-                    shape = CircleShape,
+                    restingCorner = 22.dp,
+                    pressedCorner = 12.dp,
+                    pressedScale = 1.08f,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -210,6 +215,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
+        ProvideInitialEntranceScope {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -219,8 +225,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             contentPadding = PaddingValues(bottom = 120.dp, top = 8.dp)
         ) {
             // 1. ПРОФИЛЬ
-            item {
-                AnimatedListItem(index = 0) {
+            item(key = "settings_profile") {
+                AnimatedListItem(index = 0, saveKey = "settings_profile") {
                     ProfileCard(
                         username = username, // 🔥 Теперь тут реальный логин
                         onClick = { Toast.makeText(context, "Раздел профиля в разработке", Toast.LENGTH_SHORT).show() }
@@ -229,8 +235,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 2. КАСТОМИЗАЦИЯ
-            item {
-                AnimatedListItem(index = 1) {
+            item(key = "settings_customization") {
+                AnimatedListItem(index = 1, saveKey = "settings_customization") {
                     SettingsGroupCard(title = "Кастомизация") {
                         val themeSubtitle = when {
                             currentThemeMode == "3" || (currentThemeMode == "1" && isPureDarkEnabled) -> "Тёмная (OLED Pure Black)"
@@ -259,8 +265,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 3. ВОСПРОИЗВЕДЕНИЕ
-            item {
-                AnimatedListItem(index = 2) {
+            item(key = "settings_playback") {
+                AnimatedListItem(index = 2, saveKey = "settings_playback") {
                     SettingsGroupCard(title = "Воспроизведение") {
                         SettingsSwitchRow(
                             icon = Icons.Rounded.GraphicEq,
@@ -326,8 +332,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 4. ТЕКСТ ПЕСЕН
-            item {
-                AnimatedListItem(index = 3) {
+            item(key = "settings_lyrics") {
+                AnimatedListItem(index = 3, saveKey = "settings_lyrics") {
                     SettingsGroupCard(title = "Текст песен") {
                         SettingsSwitchRow(
                             icon = Icons.Rounded.QueueMusic,
@@ -364,8 +370,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 5. ОФФЛАЙН МУЗЫКА
-            item {
-                AnimatedListItem(index = 4) {
+            item(key = "settings_offline") {
+                AnimatedListItem(index = 4, saveKey = "settings_offline") {
                     SettingsGroupCard(title = "Оффлайн музыка") {
                         SettingsSwitchRow(
                             icon = Icons.Rounded.DownloadDone,
@@ -399,8 +405,9 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                                     val allIds = org.akanework.gramophone.logic.offline.OfflineMusicDatabase.getInstance(context).getAllDownloadedTrackIds()
                                     allIds.forEach { id ->
                                         org.akanework.gramophone.logic.offline.OfflineMusicDatabase.getInstance(context).removeTrack(id)
-                                        org.akanework.gramophone.logic.offline.OfflineStateManager.markRemoved(id)
                                     }
+                                    org.akanework.gramophone.logic.offline.OfflineStateManager.clearAll()
+                                    org.akanework.gramophone.logic.offline.OfflineDownloadManager.refreshStorageStats(context)
                                     calculateCacheSizes()
                                     withContext(Dispatchers.Main) {
                                         Toast.makeText(context, "Все скачанные треки удалены", Toast.LENGTH_SHORT).show()
@@ -413,8 +420,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 6. ДАННЫЕ И КЭШ
-            item {
-                AnimatedListItem(index = 5) {
+            item(key = "settings_cache") {
+                AnimatedListItem(index = 5, saveKey = "settings_cache") {
                     SettingsGroupCard(title = "Данные и кэш") {
                         SettingsRow(
                             icon = Icons.Rounded.Image,
@@ -445,8 +452,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 5. ОТЛАДКА И ЛОГИ
-            item {
-                AnimatedListItem(index = 4) {
+            item(key = "settings_logs") {
+                AnimatedListItem(index = 5, saveKey = "settings_logs") {
                     SettingsGroupCard(title = "Отладка и логи") {
                         SettingsRow(
                             icon = Icons.Rounded.BugReport,
@@ -463,8 +470,8 @@ fun SettingsScreen(onBackClick: () -> Unit) {
             }
 
             // 6. О ПРИЛОЖЕНИИ
-            item {
-                AnimatedListItem(index = 5) {
+            item(key = "settings_about") {
+                AnimatedListItem(index = 6, saveKey = "settings_about") {
                     SettingsGroupCard(title = "О приложении") {
                         SettingsRow(
                             icon = Icons.Rounded.Info,
@@ -490,6 +497,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                 }
             }
         }
+        }
     }
 
     // 🔥 ДИАЛОГ ТАЙМЕРА СНА
@@ -501,7 +509,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                 Column {
                     val options = listOf(15, 30, 45, 60)
                     options.forEach { minutes ->
-                        TextButton(
+                        ExpressiveTextButton(
                             onClick = {
                                 showSleepTimerDialog = false
                                 val player = (context as? org.akanework.gramophone.ui.MainActivity)?.getPlayer()
@@ -518,7 +526,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSleepTimerDialog = false }) { Text("Отмена") }
+                ExpressiveTextButton(onClick = { showSleepTimerDialog = false }) { Text("Отмена") }
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
@@ -551,7 +559,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                ExpressiveTextButton(onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     val clip = android.content.ClipData.newPlainText("Salvation Logs", logsText)
                     clipboard.setPrimaryClip(clip)
@@ -561,7 +569,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
+                ExpressiveTextButton(onClick = {
                     org.akanework.gramophone.logic.utils.PlaybackLogger.clearLogs()
                     logsText = "Логи очищены."
                     Toast.makeText(context, "Логи очищены", Toast.LENGTH_SHORT).show()
@@ -643,7 +651,7 @@ fun SettingsScreen(onBackClick: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showThemeDialog = false }) {
+                ExpressiveTextButton(onClick = { showThemeDialog = false }) {
                     Text("Закрыть")
                 }
             },
@@ -673,13 +681,15 @@ fun formatSize(sizeBytes: Long): String {
 
 @Composable
 fun ProfileCard(username: String, onClick: () -> Unit) {
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        interactionSource = cardInteraction,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .clickable { onClick() }
+            .expressivePressScale(cardInteraction, pressedScale = 0.97f)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -749,10 +759,12 @@ fun SettingsRow(
     subtitle: String? = null,
     onClick: () -> Unit
 ) {
+    val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .expressivePressScale(rowInteraction, pressedScale = 0.98f)
+            .clickable(interactionSource = rowInteraction, indication = androidx.compose.foundation.LocalIndication.current) { onClick() }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -790,10 +802,12 @@ fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val switchInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .expressivePressScale(switchInteraction, pressedScale = 0.98f)
+            .clickable(interactionSource = switchInteraction, indication = androidx.compose.foundation.LocalIndication.current) { onCheckedChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -821,7 +835,7 @@ fun SettingsSwitchRow(
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Switch(
+        org.akanework.gramophone.ui.components.motion.ExpressiveSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange
         )

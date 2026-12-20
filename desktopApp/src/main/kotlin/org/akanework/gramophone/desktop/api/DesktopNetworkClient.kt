@@ -90,7 +90,11 @@ object DesktopNetworkClient {
                     if (!token.isNullOrEmpty()) {
                         builder.header("Authorization", "Bearer $token")
                     }
-                    chain.proceed(builder.build())
+                    val response = chain.proceed(builder.build())
+                    if (response.code == 401) {
+                        tokenStorage.saveToken(null)
+                    }
+                    response
                 }
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
@@ -103,6 +107,49 @@ object DesktopNetworkClient {
                 .build()
         }
         return retrofit!!.create(GramophoneApi::class.java)
+    }
+
+    fun fetchAllFavorites(
+        query: String? = null,
+        sortMode: String = "newest",
+        startSkip: Int = 0,
+        pageSize: Int = 200
+    ): List<Track> {
+        val api = getApi()
+        val effectivePageSize = pageSize.coerceIn(1, 200)
+        val result = mutableListOf<Track>()
+        val seenIds = HashSet<String>()
+        var skip = startSkip.coerceAtLeast(0)
+
+        for (pageIndex in 0 until 200) {
+            val response = api.getFavorites(
+                skip = skip,
+                limit = effectivePageSize,
+                query = query,
+                sortMode = sortMode
+            ).execute()
+
+            if (!response.isSuccessful) break
+            val page = response.body().orEmpty()
+            if (page.isEmpty()) break
+
+            var addedAny = false
+            for (track in page) {
+                if (seenIds.add(track.id)) {
+                    result.add(track)
+                    addedAny = true
+                }
+            }
+            if (!addedAny) break
+
+            skip += page.size
+            val totalCount = response.headers()["X-Total-Count"]?.toIntOrNull()
+            val hasMoreHeader = response.headers()["X-Has-More"]?.lowercase()
+            if (hasMoreHeader == "false") break
+            if (totalCount != null && skip >= totalCount) break
+            if (page.size < effectivePageSize && hasMoreHeader != "true") break
+        }
+        return result
     }
 }
 

@@ -1,5 +1,8 @@
 package org.akanework.gramophone.ui.fragments
 
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
 import androidx.fragment.app.Fragment
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -251,10 +255,11 @@ fun DiscographyScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalIconButton(
+                ExpressiveFilledTonalIconButton(
                     onClick = onBackClick,
                     modifier = Modifier.size(46.dp),
-                    shape = CircleShape
+                    restingCorner = 23.dp,
+                    pressedCorner = 12.dp
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -280,10 +285,11 @@ fun DiscographyScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalIconButton(
+                    ExpressiveFilledTonalIconButton(
                         onClick = { isSearchExpanded = !isSearchExpanded },
                         modifier = Modifier.size(42.dp),
-                        shape = CircleShape,
+                        restingCorner = 21.dp,
+                        pressedCorner = 11.dp,
                         colors = if (isSearchExpanded || searchQuery.isNotEmpty()) IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -292,10 +298,11 @@ fun DiscographyScreen(
                         Icon(painterResource(R.drawable.ic_search), contentDescription = "Поиск", modifier = Modifier.size(18.dp))
                     }
 
-                    FilledTonalIconButton(
+                    ExpressiveFilledTonalIconButton(
                         onClick = { showSortSheet = true },
                         modifier = Modifier.size(42.dp),
-                        shape = CircleShape
+                        restingCorner = 21.dp,
+                        pressedCorner = 11.dp
                     ) {
                         Icon(imageVector = Icons.AutoMirrored.Rounded.Sort, contentDescription = "Сортировка", modifier = Modifier.size(18.dp))
                     }
@@ -338,7 +345,7 @@ fun DiscographyScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(
+                            ExpressiveIconButton(
                                 onClick = { searchQuery = "" },
                                 modifier = Modifier.size(28.dp)
                             ) {
@@ -362,13 +369,13 @@ fun DiscographyScreen(
                     val tabContainerColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-                        animationSpec = tween(durationMillis = 200),
+                        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(),
                         label = "discoPillTabColor"
                     )
                     val tabContentColor by animateColorAsState(
                         targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(durationMillis = 200),
+                        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(),
                         label = "discoPillTabTextColor"
                     )
 
@@ -450,7 +457,12 @@ fun DiscographyScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .animateItem(
+                                        fadeInSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat(),
+                                        placementSpec = org.akanework.gramophone.ui.theme.SalvationMotion.defaultSpatialIntOffset(),
+                                        fadeOutSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat()
+                                    ),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 pair.forEach { albumItem ->
@@ -473,10 +485,13 @@ fun DiscographyScreen(
             }
         }
 
-        // Быстрый скроллбар
+        // Быстрый скроллбар (точное количество строк + заголовков!)
+        val totalListItems = remember(activeCategories) {
+            activeCategories.sumOf { 1 + (it.list.size + 1) / 2 }
+        }
         ExpressiveScrollBar(
             listState = listState,
-            itemCount = searchedAlbums.size,
+            itemCount = totalListItems,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(top = 100.dp, bottom = 120.dp, end = 2.dp)
@@ -489,13 +504,14 @@ fun DiscographyAlbumCard(
     album: Album,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .expressiveClickable(pressedScale = 0.955f, interactionSource = interactionSource, onClick = onClick)
     ) {
         Column(
             modifier = Modifier

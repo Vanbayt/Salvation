@@ -23,6 +23,7 @@ import androidx.fragment.app.Fragment
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.transition.MaterialSharedAxis
 import org.akanework.gramophone.ui.MainActivity
+import org.akanework.gramophone.ui.theme.SalvationMotion
 
 /**
  * BaseFragment:
@@ -42,11 +43,11 @@ abstract class BaseFragment(val wantsPlayer: Boolean? = null) : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Enable material transitions.
-        enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, /* forward= */ true)
-        returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, /* forward= */ false)
-        exitTransition = MaterialSharedAxis(MaterialSharedAxis.X, /* forward= */ true)
-        reenterTransition = MaterialSharedAxis(MaterialSharedAxis.X, /* forward= */ false)
+        // Enable M3 Expressive emphasized transitions.
+        enterTransition = SalvationMotion.createExpressiveSharedAxis(MaterialSharedAxis.Z, forward = true)
+        returnTransition = SalvationMotion.createExpressiveSharedAxis(MaterialSharedAxis.Z, forward = false)
+        exitTransition = SalvationMotion.createExpressiveSharedAxis(MaterialSharedAxis.Z, forward = true)
+        reenterTransition = SalvationMotion.createExpressiveSharedAxis(MaterialSharedAxis.Z, forward = false)
     }
 
     // https://github.com/material-components/material-components-android/issues/1984#issuecomment-1089710991

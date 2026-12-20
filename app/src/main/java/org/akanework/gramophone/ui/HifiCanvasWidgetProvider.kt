@@ -121,7 +121,7 @@ class HifiCanvasWidgetProvider : AppWidgetProvider() {
                                     player.seekToNext()
                                 }
                                 ACTION_HIFI_SHUFFLE -> {
-                                    player.shuffleModeEnabled = !player.shuffleModeEnabled
+                                    org.akanework.gramophone.logic.utils.ShuffleUtils.toggleShuffle(player, context)
                                 }
                                 ACTION_HIFI_LIKE -> {
                                     val currentItem = player.currentMediaItem

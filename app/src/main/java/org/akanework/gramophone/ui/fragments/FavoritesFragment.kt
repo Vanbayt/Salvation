@@ -12,6 +12,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -21,6 +22,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.GramophonePlaybackService
 import org.akanework.gramophone.logic.api.NetworkClient
@@ -159,39 +163,29 @@ class FavoritesFragment : BaseFragment(null) {
 
     private fun playFullPlaylist(clickedTrack: Track?, shuffle: Boolean) {
         if (isPreparingPlayback) return
+        val safeContext = context?.applicationContext ?: return
         isPreparingPlayback = true
 
         progressBar.visibility = View.VISIBLE
-        NetworkClient.getApi(requireContext())
-            .getFavorites(skip = 0, limit = 5000)
-            .enqueue(object : Callback<List<Track>> {
-                override fun onResponse(call: Call<List<Track>>, response: Response<List<Track>>) {
-                    if (!isAdded) return
-                    isLoading = false
-                    progressBar.visibility = View.GONE
-
-                    if (response.isSuccessful) {
-                        val newTracks = response.body() ?: emptyList()
-                        if (newTracks.isNotEmpty()) {
-                            fullTrackList.clear()
-                            fullTrackList.addAll(newTracks)
-                            filterAndApply()
-                        }
-                        isPreparingPlayback = false
-                        launchExoPlayer(clickedTrack, fullTrackList, shuffle)
-                    } else {
-                        isPreparingPlayback = false
-                        launchExoPlayer(clickedTrack, fullTrackList, shuffle)
-                    }
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val newTracks = try {
+                NetworkClient.fetchAllFavorites(safeContext)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            withContext(Dispatchers.Main) {
+                if (!isAdded) return@withContext
+                isLoading = false
+                progressBar.visibility = View.GONE
+                if (newTracks.isNotEmpty()) {
+                    fullTrackList.clear()
+                    fullTrackList.addAll(newTracks)
+                    filterAndApply()
                 }
-
-                override fun onFailure(call: Call<List<Track>>, t: Throwable) {
-                    if (!isAdded) return
-                    isPreparingPlayback = false
-                    progressBar.visibility = View.GONE
-                    launchExoPlayer(clickedTrack, fullTrackList, shuffle)
-                }
-            })
+                isPreparingPlayback = false
+                launchExoPlayer(clickedTrack, fullTrackList, shuffle)
+            }
+        }
     }
 
     private fun launchExoPlayer(clickedTrack: Track?, trackList: List<Track>, shuffle: Boolean) {

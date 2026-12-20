@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import coil3.compose.AsyncImage
@@ -497,11 +498,11 @@ private fun PlayerMenuSheetContent(
             ) {
                 val likeBg by animateColorAsState(
                     if (isLiked) colors.primaryContainer.copy(alpha = 0.55f) else colors.surfaceContainerHigh,
-                    tween(200), label = "pmLikeBg"
+                    org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(), label = "pmLikeBg"
                 )
                 val likeFg by animateColorAsState(
-                    if (isLiked) colors.primary else colors.onSurface,
-                    tween(200), label = "pmLikeFg"
+                    if (isLiked) colors.primary else colors.onSurfaceVariant,
+                    org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(), label = "pmLikeFg"
                 )
                 PillSegmentButton(
                     onClick = {
@@ -524,14 +525,14 @@ private fun PlayerMenuSheetContent(
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Лайк",
-                            tint = if (isLiked) colors.primary else colors.onSurfaceVariant,
+                            tint = likeFg,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = if (isLiked) "В избранном" else "В избранное",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp),
-                            color = if (isLiked) colors.primary else colors.onSurfaceVariant,
+                            color = likeFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -830,13 +831,15 @@ private fun BentoMenuItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val bentoInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
+        interactionSource = bentoInteraction,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .expressivePressScale(bentoInteraction, pressedScale = 0.97f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -7,6 +7,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
+import coil3.request.crossfade
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -54,6 +62,7 @@ import org.akanework.gramophone.logic.stats.TopArtistStat
 import org.akanework.gramophone.logic.stats.TopTrackStat
 import org.akanework.gramophone.ui.MainActivity
 import org.akanework.gramophone.ui.components.AnimatedListItem
+import org.akanework.gramophone.ui.components.ProvideInitialEntranceScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -175,6 +184,7 @@ fun StatsScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface
     ) {
+        ProvideInitialEntranceScope {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 0.dp, bottom = 40.dp),
@@ -224,22 +234,32 @@ fun StatsScreen(
                             val tabContainerColor by animateColorAsState(
                                 targetValue = if (isSelected) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                                animationSpec = tween(durationMillis = 200),
+                                animationSpec = SalvationMotion.fastEffectsColor(),
                                 label = "pillTabColor"
                             )
                             val tabContentColor by animateColorAsState(
                                 targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                animationSpec = tween(durationMillis = 200),
+                                animationSpec = SalvationMotion.fastEffectsColor(),
                                 label = "pillTabTextColor"
+                            )
+                            val selectedScale = animateFloatAsState(
+                                targetValue = if (isSelected) 1.04f else 1f,
+                                animationSpec = SalvationMotion.fastSpatialFloat(),
+                                label = "statsTabScale"
                             )
 
                             Surface(
                                 shape = CircleShape,
                                 color = tabContainerColor,
                                 modifier = Modifier
+                                    .graphicsLayer {
+                                        val s = selectedScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
                                     .clip(CircleShape)
-                                    .clickable {
+                                    .expressiveClickable(pressedScale = 0.92f) {
                                         if (selectedPeriod != key) {
                                             selectedPeriod = key
                                             loadStats(key)
@@ -749,7 +769,7 @@ fun StatsScreen(
 
                                 val animatedHeight by animateFloatAsState(
                                     targetValue = fraction,
-                                    animationSpec = tween(600),
+                                    animationSpec = SalvationMotion.defaultSpatialFloat(),
                                     label = "barHeight"
                                 )
 
@@ -917,7 +937,10 @@ fun StatsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     contentPadding = PaddingValues(horizontal = 18.dp)
                                 ) {
-                                    itemsIndexed(topArtists) { index, artist ->
+                                    itemsIndexed(
+                                        items = topArtists,
+                                        key = { index, artist -> "top_artist_${artist.artist}_$index" }
+                                    ) { index, artist ->
                                         PixelTopArtistCard(rank = index + 1, artist = artist)
                                     }
                                 }
@@ -982,7 +1005,10 @@ fun StatsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     contentPadding = PaddingValues(horizontal = 18.dp)
                                 ) {
-                                    itemsIndexed(topAlbums) { index, album ->
+                                    itemsIndexed(
+                                        items = topAlbums,
+                                        key = { index, album -> "top_album_${album.album}_${album.artist}_$index" }
+                                    ) { index, album ->
                                         PixelTopAlbumCard(rank = index + 1, album = album)
                                     }
                                 }
@@ -1053,7 +1079,7 @@ fun StatsScreen(
 
                                         val animRatio by animateFloatAsState(
                                             targetValue = era.ratio.coerceIn(0f, 1f),
-                                            animationSpec = tween(600),
+                                            animationSpec = SalvationMotion.slowSpatialFloat(),
                                             label = "eraProgress"
                                         )
 
@@ -1159,7 +1185,7 @@ fun StatsScreen(
 
                                     val animH by animateFloatAsState(
                                         targetValue = frac,
-                                        animationSpec = tween(500),
+                                        animationSpec = SalvationMotion.defaultSpatialFloat(),
                                         label = "hourH"
                                     )
 
@@ -1198,6 +1224,7 @@ fun StatsScreen(
                 Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
+        }
     }
 }
 
@@ -1218,7 +1245,7 @@ fun PixelLeadTrackCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onPlayClick)
+            .expressiveClickable(pressedScale = 0.965f, enableHaptic = true, onClick = onPlayClick)
     ) {
         Column(
             modifier = Modifier.padding(14.dp)
@@ -1281,11 +1308,14 @@ fun PixelLeadTrackCard(
                     modifier = Modifier.size(62.dp)
                 ) {
                     if (!coverUrl.isNullOrEmpty()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
+                        val imageReq = remember(coverUrl, context) {
+                            ImageRequest.Builder(context)
                                 .data(coverUrl)
-                                .crossfade(true)
-                                .build(),
+                                .crossfade(220)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = imageReq,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -1339,9 +1369,11 @@ fun PixelLeadTrackCard(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                FilledTonalIconButton(
+                ExpressiveFilledTonalIconButton(
                     onClick = onPlayClick,
-                    shape = CircleShape,
+                    restingCorner = 23.dp,
+                    pressedCorner = 12.dp,
+                    pressedScale = 1.1f,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -1379,7 +1411,7 @@ fun PixelSubTrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onPlayClick)
+            .expressiveClickable(pressedScale = 0.97f, enableHaptic = true, onClick = onPlayClick)
     ) {
         Row(
             modifier = Modifier
@@ -1412,11 +1444,14 @@ fun PixelSubTrackRow(
                 modifier = Modifier.size(44.dp)
             ) {
                 if (!coverUrl.isNullOrEmpty()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val imageReq = remember(coverUrl, context) {
+                        ImageRequest.Builder(context)
                             .data(coverUrl)
-                            .crossfade(true)
-                            .build(),
+                            .crossfade(220)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imageReq,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1458,8 +1493,9 @@ fun PixelSubTrackRow(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            IconButton(
+            ExpressiveIconButton(
                 onClick = onPlayClick,
+                pressedScale = 1.15f,
                 modifier = Modifier.size(34.dp)
             ) {
                 Icon(
@@ -1526,11 +1562,14 @@ fun PixelTopArtistCard(
                 modifier = Modifier.size(76.dp)
             ) {
                 if (!coverUrl.isNullOrEmpty()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val imageReq = remember(coverUrl, context) {
+                        ImageRequest.Builder(context)
                             .data(coverUrl)
-                            .crossfade(true)
-                            .build(),
+                            .crossfade(220)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imageReq,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1641,11 +1680,14 @@ fun PixelTopAlbumCard(
                 modifier = Modifier.size(86.dp)
             ) {
                 if (!coverUrl.isNullOrEmpty()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val imageReq = remember(coverUrl, context) {
+                        ImageRequest.Builder(context)
                             .data(coverUrl)
-                            .crossfade(true)
-                            .build(),
+                            .crossfade(220)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = imageReq,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

@@ -28,6 +28,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveLikeButton
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
+import org.akanework.gramophone.ui.components.motion.rememberExpressiveMorphShape
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import org.akanework.gramophone.logic.LikeCache
@@ -172,9 +177,9 @@ fun DesktopBottomPlayerBar(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 if (!trackId.isNullOrBlank()) {
-                    IconButton(
+                    ExpressiveLikeButton(
+                        isLiked = isLiked,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (isLiked) {
                                 LikeCache.remove(trackId)
                                 NetworkClient.getApi(context).unlikeTrack(trackId).enqueue(object : retrofit2.Callback<okhttp3.ResponseBody> {
@@ -193,15 +198,11 @@ fun DesktopBottomPlayerBar(
                                 })
                             }
                         },
+                        iconSize = 20.dp,
+                        likedColor = colors.error,
+                        unlikedColor = colors.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Лайк",
-                            tint = if (isLiked) colors.error else colors.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    )
                 }
             }
 
@@ -218,13 +219,14 @@ fun DesktopBottomPlayerBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             mainActivity.getPlayer()?.let { p ->
                                 org.akanework.gramophone.logic.utils.ShuffleUtils.toggleShuffle(p, mainActivity)
                             }
                         },
+                        pressedScale = 1.14f,
                         modifier = Modifier.size(34.dp)
                     ) {
                         val shuffleOn = mainActivity.getPlayer()?.shuffleModeEnabled == true
@@ -254,11 +256,12 @@ fun DesktopBottomPlayerBar(
                         }
                     }
 
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             mainActivity.getPlayer()?.seekToPreviousMediaItem()
                         },
+                        pressedScale = 1.14f,
                         modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
@@ -269,6 +272,13 @@ fun DesktopBottomPlayerBar(
                         )
                     }
 
+                    val desktopPlayInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val desktopPlayShape = rememberExpressiveMorphShape(
+                        desktopPlayInteraction,
+                        restingCorner = if (isPlaying) 14.dp else 21.dp,
+                        pressedCorner = 10.dp,
+                        spec = SalvationMotion.playfulSpatialDp()
+                    )
                     FilledIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -276,25 +286,35 @@ fun DesktopBottomPlayerBar(
                                 if (p.isPlaying) p.pause() else p.play()
                             }
                         },
-                        modifier = Modifier.size(42.dp),
-                        shape = CircleShape,
+                        interactionSource = desktopPlayInteraction,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .expressivePressScale(desktopPlayInteraction, pressedScale = 1.08f, spec = SalvationMotion.playfulSpatialFloat()),
+                        shape = desktopPlayShape,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = colors.primary,
                             contentColor = colors.onPrimary
                         )
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Пауза" else "Играть",
-                            modifier = Modifier.size(24.dp)
-                        )
+                        androidx.compose.animation.AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.65f) },
+                            label = "desktopPlayIcon"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Пауза" else "Играть",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
 
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             mainActivity.getPlayer()?.seekToNextMediaItem()
                         },
+                        pressedScale = 1.14f,
                         modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
@@ -305,7 +325,7 @@ fun DesktopBottomPlayerBar(
                         )
                     }
 
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             mainActivity.getPlayer()?.let { p ->
@@ -317,6 +337,7 @@ fun DesktopBottomPlayerBar(
                                 p.repeatMode = nextMode
                             }
                         },
+                        pressedScale = 1.14f,
                         modifier = Modifier.size(34.dp)
                     ) {
                         val icon = if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
@@ -344,21 +365,23 @@ fun DesktopBottomPlayerBar(
                     )
 
                     var isDragging by remember { mutableStateOf(false) }
-                    var dragFraction by remember { mutableFloatStateOf(0f) }
+                    var dragPositionMs by remember { mutableFloatStateOf(positionMs.toFloat()) }
 
-                    val progress = if (durationMs > 0) {
-                        if (isDragging) dragFraction else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else 0f
+                    val displayedPosition = if (isDragging) dragPositionMs else positionMs.toFloat()
 
                     SquigglySlider(
-                        position = positionMs.toFloat(),
+                        position = displayedPosition,
                         duration = durationMs.toFloat(),
                         isPlaying = isPlaying,
                         activeColor = colors.primary,
                         onValueChange = { newPos ->
-                            mainActivity.getPlayer()?.seekTo(newPos.toLong())
+                            isDragging = true
+                            dragPositionMs = newPos
                         },
-                        onValueChangeFinished = {}
+                        onValueChangeFinished = {
+                            mainActivity.getPlayer()?.seekTo(dragPositionMs.toLong())
+                            isDragging = false
+                        }
                     )
 
                     Text(
@@ -379,11 +402,12 @@ fun DesktopBottomPlayerBar(
                 horizontalArrangement = Arrangement.End
             ) {
                 // Кнопка Текста песни (Lyrics)
-                IconButton(
+                ExpressiveIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleLyrics()
                     },
+                    pressedScale = 1.14f,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -395,11 +419,12 @@ fun DesktopBottomPlayerBar(
                 }
 
                 // Кнопка Очереди (Queue)
-                IconButton(
+                ExpressiveIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleQueue()
                     },
+                    pressedScale = 1.14f,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -411,11 +436,12 @@ fun DesktopBottomPlayerBar(
                 }
 
                 // Кнопка Качества звука (Audio Fidelity)
-                IconButton(
+                ExpressiveIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         showAudioFidelitySheet = true
                     },
+                    pressedScale = 1.14f,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -460,8 +486,9 @@ fun DesktopBottomPlayerBar(
                 Spacer(modifier = Modifier.width(6.dp))
 
                 // Кнопка меню 3 точки
-                IconButton(
+                ExpressiveIconButton(
                     onClick = onOpenMenu,
+                    pressedScale = 1.14f,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(

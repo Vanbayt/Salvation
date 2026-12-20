@@ -1,28 +1,23 @@
 package org.akanework.gramophone.ui.components.library
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,11 +30,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -50,7 +48,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import kotlin.math.roundToInt
 
 @Composable
@@ -70,38 +72,59 @@ fun ExpressiveScrollBar(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
 
+    val currentLabelProvider by rememberUpdatedState(labelProvider)
+    val currentScrollToPosition by rememberUpdatedState(onScrollToPosition)
+
     var isDragging by remember { mutableStateOf(false) }
+    val canScroll by remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    if (!canScroll && !isDragging) return
+
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var currentLabel by remember { mutableStateOf("") }
     var lastHapticLabel by remember { mutableStateOf("") }
-
-    // Авто-скрытие скроллбара в покое
     var isThumbVisible by remember { mutableStateOf(false) }
 
-    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isDragging) {
-        isThumbVisible = true
-        if (!isDragging) {
-            delay(1600)
-            isThumbVisible = false
+    // Stable scroll observation without restarting coroutine on every pixel
+    LaunchedEffect(listState, isDragging) {
+        if (isDragging) {
+            isThumbVisible = true
+            return@LaunchedEffect
         }
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+            .distinctUntilChanged()
+            .drop(1)
+            .collectLatest {
+                isThumbVisible = true
+                delay(1600)
+                isThumbVisible = false
+            }
     }
 
     val animatedThumbAlpha by animateFloatAsState(
         targetValue = if (isThumbVisible || isDragging) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = SalvationMotion.defaultEffectsFloat(),
         label = "scrollThumbAlpha"
     )
 
-    val animatedThumbThickness by animateDpAsState(
-        targetValue = if (isDragging) 10.dp else thumbThickness,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "thumbThickness"
+    // Animate thumb scale/thickness in Canvas — zero measure/layout thrashing!
+    val thumbExpandFactor by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = SalvationMotion.fastSpatialFloat(),
+        label = "thumbExpand"
     )
 
-    val animatedThumbHeight by animateDpAsState(
-        targetValue = if (isDragging) 56.dp else thumbMinHeight,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "thumbHeight"
+    val thumbColor by animateColorAsState(
+        targetValue = if (isDragging) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+        },
+        animationSpec = SalvationMotion.fastEffectsColor(),
+        label = "thumbColor"
     )
 
     val scrollProgress by remember(itemCount) {
@@ -110,41 +133,44 @@ fun ExpressiveScrollBar(
             val firstIndex = listState.firstVisibleItemIndex
             val offset = listState.firstVisibleItemScrollOffset
             val firstItemSize = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 1
-
-            val fractional = (firstIndex.toFloat() + (offset.toFloat() / firstItemSize.coerceAtLeast(1))) / totalItems
-            fractional.coerceIn(0f, 1f)
+            ((firstIndex.toFloat() + (offset.toFloat() / firstItemSize.coerceAtLeast(1))) / totalItems)
+                .coerceIn(0f, 1f)
         }
     }
+
+    val restingThumbHeightPx = remember(density, thumbMinHeight) { with(density) { thumbMinHeight.toPx() } }
+    val expandedThumbHeightPx = remember(density) { with(density) { 58.dp.toPx() } }
+    val restingThicknessPx = remember(density, thumbThickness) { with(density) { thumbThickness.toPx() } }
+    val expandedThicknessPx = remember(density) { with(density) { 10.dp.toPx() } }
+    val endPaddingPx = remember(density) { with(density) { 4.dp.toPx() } }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .padding(bottom = bottomPadding)
-            .width(52.dp),
+            .width(20.dp),
         contentAlignment = Alignment.CenterEnd
     ) {
         val totalTrackHeightPx = constraints.maxHeight.toFloat()
-        val thumbHeightPx = with(density) { animatedThumbHeight.toPx() }
-        val maxScrollRange = (totalTrackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-
+        // Constant maxScrollRange prevents thumb jump when expanding!
+        val maxScrollRange = (totalTrackHeightPx - restingThumbHeightPx).coerceAtLeast(1f)
         val targetOffsetPx = if (isDragging) dragOffsetPx else scrollProgress * maxScrollRange
 
-        // Плавное физическое следование бегунка за жестом
         val animatedOffsetPx by animateFloatAsState(
             targetValue = targetOffsetPx,
             animationSpec = if (isDragging) {
-                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
+                SalvationMotion.fastSpatialFloat()
             } else {
-                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                SalvationMotion.defaultSpatialFloat()
             },
             label = "thumbOffsetPx"
         )
 
-        // Всплывающий индикатор буквы/метки при перетаскивании (Pill Bubble)
+        // Pill Bubble Label
         AnimatedVisibility(
             visible = isDragging && currentLabel.isNotBlank(),
-            enter = fadeIn(spring(stiffness = Spring.StiffnessHigh)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
-            exit = fadeOut(tween(150)) + scaleOut(tween(150)),
+            enter = fadeIn(SalvationMotion.fastEffectsFloat()) + scaleIn(SalvationMotion.playfulSpatialFloat(), initialScale = 0.65f),
+            exit = fadeOut(SalvationMotion.fastEffectsFloat()) + scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.65f),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset {
@@ -176,82 +202,61 @@ fun ExpressiveScrollBar(
             }
         }
 
-        // Область перетаскивания и сам бегунок
-        if (animatedThumbAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(itemCount, maxScrollRange, labelProvider, onScrollToPosition) {
-                        detectVerticalDragGestures(
-                            onDragStart = { offset ->
-                                isDragging = true
-                                val startY = offset.y.coerceIn(0f, maxScrollRange)
-                                dragOffsetPx = startY
-                                val fraction = (startY / maxScrollRange).coerceIn(0f, 1f)
-
-                                val targetIndex = ((fraction * (itemCount - 1)).roundToInt()).coerceIn(0, itemCount - 1)
-                                if (labelProvider != null) {
-                                    val label = labelProvider(targetIndex)
-                                    currentLabel = label
-                                    if (label != lastHapticLabel) {
-                                        lastHapticLabel = label
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-
-                                if (onScrollToPosition != null) {
-                                    onScrollToPosition(targetIndex)
-                                } else {
-                                    coroutineScope.launch {
-                                        listState.scrollToItem(targetIndex)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                isDragging = false
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(0f, maxScrollRange)
-                                val fraction = (dragOffsetPx / maxScrollRange).coerceIn(0f, 1f)
-
-                                val targetIndex = ((fraction * (itemCount - 1)).roundToInt()).coerceIn(0, itemCount - 1)
-                                if (labelProvider != null) {
-                                    val label = labelProvider(targetIndex)
-                                    currentLabel = label
-                                    if (label != lastHapticLabel) {
-                                        lastHapticLabel = label
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-
-                                if (onScrollToPosition != null) {
-                                    onScrollToPosition(targetIndex)
-                                } else {
-                                    coroutineScope.launch {
-                                        listState.scrollToItem(targetIndex)
-                                    }
-                                }
+        // Hit target stays ALWAYS active (users can grab the scrollbar edge even when faded out)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(itemCount, maxScrollRange) {
+                    fun handleY(rawY: Float) {
+                        val y = rawY.coerceIn(0f, maxScrollRange)
+                        dragOffsetPx = y
+                        val fraction = (y / maxScrollRange).coerceIn(0f, 1f)
+                        val targetIndex = (fraction * (itemCount - 1)).roundToInt().coerceIn(0, itemCount - 1)
+                        val lp = currentLabelProvider
+                        if (lp != null) {
+                            val label = lp(targetIndex)
+                            currentLabel = label
+                            if (label != lastHapticLabel) {
+                                lastHapticLabel = label
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                        )
+                        }
+                        val cb = currentScrollToPosition
+                        if (cb != null) {
+                            cb(targetIndex)
+                        } else {
+                            coroutineScope.launch { listState.scrollToItem(targetIndex) }
+                        }
                     }
-            ) {
-                // Визуальный бегунок (Thumb)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 4.dp)
-                        .offset { IntOffset(0, animatedOffsetPx.roundToInt()) }
-                        .height(animatedThumbHeight)
-                        .width(animatedThumbThickness)
-                        .clip(CircleShape)
-                        .background(
-                            if (isDragging) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f * animatedThumbAlpha)
-                        )
+
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            handleY(offset.y)
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            handleY(dragOffsetPx + dragAmount)
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val alpha = animatedThumbAlpha
+                if (alpha <= 0.01f) return@Canvas
+                val expand = thumbExpandFactor.coerceIn(0f, 1.3f)
+                val w = (restingThicknessPx + (expandedThicknessPx - restingThicknessPx) * expand).coerceAtLeast(restingThicknessPx * 0.8f)
+                val h = (restingThumbHeightPx + (expandedThumbHeightPx - restingThumbHeightPx) * expand).coerceAtLeast(restingThumbHeightPx * 0.8f)
+                val x = size.width - endPaddingPx - w
+                val y = (animatedOffsetPx - (h - restingThumbHeightPx) * 0.5f)
+                    .coerceIn(0f, (size.height - h).coerceAtLeast(0f))
+                drawRoundRect(
+                    color = thumbColor.copy(alpha = thumbColor.alpha * alpha),
+                    topLeft = Offset(x, y),
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(w / 2f, w / 2f)
                 )
             }
         }

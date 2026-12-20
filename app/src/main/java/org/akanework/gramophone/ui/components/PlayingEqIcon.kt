@@ -61,7 +61,7 @@ fun PlayingEqIcon(
 
     val activity by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.defaultSpatialFloat(),
         label = "activity"
     )
 

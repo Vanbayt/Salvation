@@ -1,5 +1,6 @@
 package org.akanework.gramophone.ui.components.library
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,24 +12,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalButton
+import org.akanework.gramophone.ui.theme.SalvationMotion
 
 enum class LibraryTabType {
     SONGS, ALBUMS, PLAYLISTS, ARTISTS
@@ -67,6 +72,17 @@ fun LibraryEmptyState(
         )
     }
 
+    val badgeScale = remember { Animatable(0.65f) }
+    val contentAlpha = remember { Animatable(0f) }
+    val contentOffset = remember { Animatable(24f) }
+
+    LaunchedEffect(type) {
+        launch { badgeScale.animateTo(1f, SalvationMotion.playfulSpatialFloat()) }
+        delay(20)
+        launch { contentAlpha.animateTo(1f, SalvationMotion.fastEffectsFloat()) }
+        launch { contentOffset.animateTo(0f, SalvationMotion.defaultSpatialFloat(visibilityThreshold = 0.5f)) }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -80,6 +96,11 @@ fun LibraryEmptyState(
             Box(
                 modifier = Modifier
                     .size(88.dp)
+                    .graphicsLayer {
+                        val s = badgeScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center
@@ -94,36 +115,47 @@ fun LibraryEmptyState(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    alpha = contentAlpha.value
+                    translationY = contentOffset.value
+                }
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
 
-            if (onActionClick != null) {
-                Spacer(modifier = Modifier.height(24.dp))
-                FilledTonalButton(
-                    onClick = onActionClick,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                ) {
-                    Text(
-                        text = actionText,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                    )
+                if (onActionClick != null) {
+                    Spacer(modifier = Modifier.height(24.dp))
+                    ExpressiveFilledTonalButton(
+                        onClick = onActionClick,
+                        restingCorner = 28.dp,
+                        pressedCorner = 14.dp,
+                        pressedScale = 1.04f,
+                        enableHaptic = true,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    ) {
+                        Text(
+                            text = actionText,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
                 }
             }
         }

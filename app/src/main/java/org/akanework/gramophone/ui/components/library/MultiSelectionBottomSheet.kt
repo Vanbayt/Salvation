@@ -38,6 +38,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.AnimatedCounterText
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
 
 @Composable
 fun MultiSelectionBottomSheet(
@@ -71,9 +74,11 @@ fun MultiSelectionBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalIconButton(
+                    ExpressiveFilledTonalIconButton(
                         onClick = onClearSelection,
-                        shape = CircleShape,
+                        restingCorner = 18.dp,
+                        pressedCorner = 10.dp,
+                        pressedScale = 1.08f,
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
@@ -89,8 +94,9 @@ fun MultiSelectionBottomSheet(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary
                     ) {
-                        Text(
-                            text = "Выбрано: $selectedCount",
+                        AnimatedCounterText(
+                            value = selectedCount,
+                            prefix = "Выбрано: ",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -98,9 +104,11 @@ fun MultiSelectionBottomSheet(
                     }
                 }
 
-                FilledTonalIconButton(
+                ExpressiveFilledTonalIconButton(
                     onClick = onSelectAllToggle,
-                    shape = CircleShape,
+                    restingCorner = 18.dp,
+                    pressedCorner = 10.dp,
+                    pressedScale = 1.08f,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -119,10 +127,12 @@ fun MultiSelectionBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
+                ExpressiveFilledTonalButton(
                     onClick = onPlayNext,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp)
+                    restingCorner = 16.dp,
+                    pressedCorner = 10.dp,
+                    pressedScale = 0.95f
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -133,10 +143,12 @@ fun MultiSelectionBottomSheet(
                     Text("Следующим", style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp))
                 }
 
-                FilledTonalButton(
+                ExpressiveFilledTonalButton(
                     onClick = onAddToQueue,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp)
+                    restingCorner = 16.dp,
+                    pressedCorner = 10.dp,
+                    pressedScale = 0.95f
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
@@ -147,10 +159,12 @@ fun MultiSelectionBottomSheet(
                     Text("В очередь", style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp))
                 }
 
-                FilledTonalButton(
+                ExpressiveFilledTonalButton(
                     onClick = onAddToPlaylist,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp)
+                    restingCorner = 16.dp,
+                    pressedCorner = 10.dp,
+                    pressedScale = 0.95f
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,

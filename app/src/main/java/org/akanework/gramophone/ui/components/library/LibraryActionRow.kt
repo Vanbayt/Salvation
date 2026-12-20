@@ -1,6 +1,17 @@
 package org.akanework.gramophone.ui.components.library
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.graphics.graphicsLayer
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +64,7 @@ fun LibraryActionRow(
     isFilterActive: Boolean = false,
     onDownloadClick: (() -> Unit)? = null,
     isDownloading: Boolean = false,
+    isDownloadPaused: Boolean = false,
     isAllDownloaded: Boolean = false,
     downloadPercent: Float = 0f,
     modifier: Modifier = Modifier
@@ -103,42 +115,58 @@ fun LibraryActionRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
-                    if (isMyMixActive) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_widget_sparkle),
-                            contentDescription = "Мой микс",
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = "Мой микс",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = "Перемешать",
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = "Перемешать",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    AnimatedContent(
+                        targetState = isMyMixActive,
+                        transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.92f) },
+                        label = "actionModeContent"
+                    ) { myMix ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (myMix) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_widget_sparkle),
+                                    contentDescription = "Мой микс",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Мой микс",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = "Перемешать",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Перемешать",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             // Мини-кнопка со стрелкой для вызова меню выбора режима
             Box {
+                val chevronRotation = animateFloatAsState(
+                    targetValue = if (showMenu) 180f else 0f,
+                    animationSpec = SalvationMotion.fastSpatialFloat(),
+                    label = "chevronRotation"
+                )
                 PillSegmentButton(
                     onClick = { showMenu = true },
                     position = PillPosition.END,
@@ -152,7 +180,9 @@ fun LibraryActionRow(
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "Выбор режима воспроизведения",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation.value }
                     )
                 }
 
@@ -265,7 +295,11 @@ fun LibraryActionRow(
             val hasDownload = onDownloadClick != null
 
             // 1. Кнопка быстрого перехода к играющему треку (Найти трек)
-            if (hasLocate) {
+            AnimatedVisibility(
+                visible = hasLocate,
+                enter = fadeIn(SalvationMotion.fastEffectsFloat()) + expandHorizontally(SalvationMotion.fastSpatialIntSize()) + scaleIn(SalvationMotion.fastSpatialFloat(), 0.7f),
+                exit = fadeOut(SalvationMotion.fastEffectsFloat()) + shrinkHorizontally(SalvationMotion.fastSpatialIntSize()) + scaleOut(SalvationMotion.fastSpatialFloat(), 0.7f)
+            ) {
                 PillSegmentButton(
                     onClick = onLocateClick,
                     position = PillPosition.START,
@@ -313,42 +347,57 @@ fun LibraryActionRow(
                 PillSegmentButton(
                     onClick = onDownloadClick,
                     position = PillPosition.END,
-                    containerColor = if (isAllDownloaded) colors.primaryContainer else colors.surfaceContainerHigh,
-                    contentColor = if (isAllDownloaded) colors.primary else colors.onSurfaceVariant,
+                    containerColor = when {
+                        isAllDownloaded -> colors.primaryContainer
+                        isDownloadPaused -> colors.tertiaryContainer
+                        else -> colors.surfaceContainerHigh
+                    },
+                    contentColor = when {
+                        isAllDownloaded -> colors.primary
+                        isDownloadPaused -> colors.onTertiaryContainer
+                        else -> colors.onSurfaceVariant
+                    },
                     width = 38.dp,
                     height = 38.dp,
                     cornerRadius = 19.dp,
                     innerRadius = 4.dp
                 ) {
-                    when {
-                        isDownloading -> {
-                            Box(contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(
-                                    progress = { downloadPercent / 100f },
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.primary
-                                )
-                                Text(
-                                    text = "${downloadPercent.toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 7.sp,
-                                        fontWeight = FontWeight.Black
-                                    ),
-                                    color = colors.primary
-                                )
+                    AnimatedContent(
+                        targetState = when {
+                            isDownloading || isDownloadPaused -> 0
+                            isAllDownloaded -> 1
+                            else -> 2
+                        },
+                        transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.75f) },
+                        label = "dlBtnState"
+                    ) { dlState ->
+                        when (dlState) {
+                            0 -> {
+                                val badgeColor = if (isDownloadPaused) colors.onTertiaryContainer else colors.primary
+                                Box(contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        progress = { (downloadPercent / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = badgeColor
+                                    )
+                                    Text(
+                                        text = if (isDownloadPaused) "II" else "${downloadPercent.toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 7.sp,
+                                            fontWeight = FontWeight.Black
+                                        ),
+                                        color = badgeColor
+                                    )
+                                }
                             }
-                        }
-                        isAllDownloaded -> {
-                            Icon(
+                            1 -> Icon(
                                 painter = painterResource(R.drawable.ic_check_circle),
                                 contentDescription = "Медиатека скачана",
                                 tint = colors.primary,
                                 modifier = Modifier.size(18.dp)
                             )
-                        }
-                        else -> {
-                            Icon(
+                            else -> Icon(
                                 painter = painterResource(R.drawable.ic_download),
                                 contentDescription = "Скачать медиатеку",
                                 tint = colors.onSurfaceVariant,

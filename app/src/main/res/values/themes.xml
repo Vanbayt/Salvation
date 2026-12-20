@@ -3,6 +3,7 @@
     <style name="Base.Theme.Gramophone" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
         <item name="viewInflaterClass">org.akanework.gramophone.logic.ui.ViewCompatInflater</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.App.BottomSheetDialog</item>
+        <item name="android:windowAnimationStyle">@style/Animation.App.ActivityExpressive</item>
         <item name="textAppearanceLargePopupMenu">@style/TextAppearance.App.BodyLarge</item>
         <item name="textAppearanceSmallPopupMenu">@style/TextAppearance.App.BodyLarge</item>
         <item name="collapsingToolbarLayoutLargeStyle">@style/CollapsingToolbarLarge</item>
@@ -105,9 +106,22 @@
 
     <style name="ThemeOverlay.App.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/ModalBottomSheetDialog</item>
+        <item name="android:windowAnimationStyle">@style/Animation.App.ExpressiveSheet</item>
         <item name="enableEdgeToEdge">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Animation.App.ExpressiveSheet" parent="Animation.Design.BottomSheetDialog">
+        <item name="android:windowEnterAnimation">@anim/expressive_sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/expressive_sheet_exit</item>
+    </style>
+
+    <style name="Animation.App.ActivityExpressive" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/expressive_activity_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/expressive_activity_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/expressive_activity_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/expressive_activity_close_exit</item>
     </style>
 
     <style name="ModalBottomSheetDialog" parent="Widget.Material3.BottomSheet.Modal">

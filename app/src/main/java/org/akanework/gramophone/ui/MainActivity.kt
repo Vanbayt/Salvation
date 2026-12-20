@@ -57,6 +57,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -65,7 +67,15 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ProviderRoundedShape
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
+import org.akanework.gramophone.ui.components.motion.rememberExpressivePressedState
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -299,6 +309,7 @@ class MainActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         org.akanework.gramophone.logic.lossless.FlacDownloadManager.init(this)
         org.akanework.gramophone.logic.offline.OfflineDownloadManager.init(this)
+        org.akanework.gramophone.logic.utils.AudioFeatureCache.syncInBackground(this)
         lifecycle.addObserver(controllerViewModel)
         enableEdgeToEdgeProperly()
 
@@ -349,21 +360,22 @@ class MainActivity : BaseActivity() {
             }
         }
         mainPager.offscreenPageLimit = 2 // Держим в памяти, чтобы было плавно
-        // 🔥 M3 EXPRESSIVE ПРУЖИНИСТАЯ АНИМАЦИЯ СМЕНЫ ВКЛАДОК (Shared Axis & Parallax)
+        // 🔥 M3 EXPRESSIVE SMOOTHSTEP SHARED-AXIS & DEPTH TRANSITION
         mainPager.setPageTransformer { page, position ->
-            val absPos = Math.abs(position)
+            val absPos = kotlin.math.abs(position)
             page.apply {
                 if (absPos >= 1f) {
                     alpha = 0f
                     visibility = View.INVISIBLE
                 } else {
                     visibility = View.VISIBLE
-                    // Плавный параллакс-сдвиг (30% смещения)
-                    translationX = -position * width * 0.30f
-                    // Быстрое и плавное затухание по канонам Material You
-                    alpha = (1f - absPos).coerceIn(0f, 1f)
-                    // Пружинящая глубина (масштабирование 0.92 -> 1.0)
-                    val scale = 0.92f + 0.08f * (1f - absPos)
+                    val t = SalvationMotion.smoothstep(1f - absPos)
+                    val alphaT = SalvationMotion.smoothstep(1f - absPos * 1.15f)
+                    // Smooth parallax glide (20% shift)
+                    translationX = -position * width * 0.20f
+                    alpha = alphaT
+                    // Subtle depth zoom (0.94 -> 1.0)
+                    val scale = 0.94f + 0.06f * t
                     scaleX = scale
                     scaleY = scale
                 }
@@ -550,30 +562,36 @@ class MainActivity : BaseActivity() {
 
                 val animatedMiniColor by androidx.compose.animation.animateColorAsState(
                     targetValue = targetMiniColor,
-                    animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                    animationSpec = SalvationMotion.slowEffectsColor(),
                     label = "miniPlayerColorAnim"
                 )
 
                 val animatedFullColor by androidx.compose.animation.animateColorAsState(
                     targetValue = targetFullColor,
-                    animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                    animationSpec = SalvationMotion.slowEffectsColor(),
                     label = "fullPlayerColorAnim"
                 )
 
                 val animatedGlowColor by androidx.compose.animation.animateColorAsState(
                     targetValue = targetGlowColor,
-                    animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                    animationSpec = SalvationMotion.slowEffectsColor(),
                     label = "fullPlayerGlowAnim"
                 )
 
                 val animatedBottomColor by androidx.compose.animation.animateColorAsState(
                     targetValue = targetBottomColor,
-                    animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                    animationSpec = SalvationMotion.slowEffectsColor(),
                     label = "fullPlayerBottomAnim"
                 )
 
+                val sheetGradientBrush = remember(animatedFullColor, animatedGlowColor, animatedBottomColor) {
+                    Brush.verticalGradient(
+                        colors = listOf(animatedFullColor, animatedGlowColor, animatedBottomColor)
+                    )
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
-                    val fractionState = remember {
+                    val fractionState = remember(maxTravel) {
                         derivedStateOf {
                             val state = scaffoldState.bottomSheetState
                             val offset = try { state.requireOffset() } catch (e: Exception) { Float.NaN }
@@ -581,7 +599,43 @@ class MainActivity : BaseActivity() {
                                 if (state.targetValue == SheetValue.Expanded) 1f else 0f
                             } else {
                                 val raw = (1f - (offset / maxTravel)).coerceIn(0f, 1f)
-                                if (raw <= 0.03f) 0f else if (raw >= 0.98f) 1f else raw
+                                if (raw < 0.002f) 0f else if (raw > 0.998f) 1f else raw
+                            }
+                        }
+                    }
+
+                    val morphingSheetShape = remember(miniPlayerHeight) {
+                        object : androidx.compose.ui.graphics.Shape {
+                            override fun createOutline(
+                                size: androidx.compose.ui.geometry.Size,
+                                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                                density: androidx.compose.ui.unit.Density
+                            ): androidx.compose.ui.graphics.Outline {
+                                val p = fractionState.value
+                                val isWide = with(density) { size.width > 600.dp.toPx() }
+                                val pad32 = with(density) { 32.dp.toPx() }
+                                val miniWidth = if (isWide) minOf(size.width - pad32, with(density) { 520.dp.toPx() }) else size.width - pad32
+                                val miniStart = (size.width - miniWidth) / 2f
+
+                                val curLeft = androidx.compose.ui.util.lerp(miniStart, 0f, p)
+                                val curRight = androidx.compose.ui.util.lerp(miniStart + miniWidth, size.width, p)
+                                val topRadius = with(density) { 32.dp.toPx() } * (1f - p)
+                                val bottomRadius = with(density) { 16.dp.toPx() } * (1f - p)
+                                val collapsedHeight = with(density) { miniPlayerHeight.toPx() }
+                                val currentHeight = collapsedHeight + (size.height - collapsedHeight) * p
+
+                                return androidx.compose.ui.graphics.Outline.Rounded(
+                                    androidx.compose.ui.geometry.RoundRect(
+                                        left = curLeft,
+                                        top = 0f,
+                                        right = curRight,
+                                        bottom = currentHeight,
+                                        topLeftCornerRadius = androidx.compose.ui.geometry.CornerRadius(topRadius),
+                                        topRightCornerRadius = androidx.compose.ui.geometry.CornerRadius(topRadius),
+                                        bottomLeftCornerRadius = androidx.compose.ui.geometry.CornerRadius(bottomRadius),
+                                        bottomRightCornerRadius = androidx.compose.ui.geometry.CornerRadius(bottomRadius)
+                                    )
+                                )
                             }
                         }
                     }
@@ -611,59 +665,24 @@ class MainActivity : BaseActivity() {
                         content = {},
                         sheetContent = {
                             val fraction = fractionState.value
-                            val sheetProgress = androidx.compose.animation.core.FastOutSlowInEasing.transform(fraction)
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        val isWide = size.width > 600.dp.toPx()
-                                        val miniWidth = if (isWide) minOf(size.width - 32.dp.toPx(), 520.dp.toPx()) else size.width - 32.dp.toPx()
-                                        val miniStart = (size.width - miniWidth) / 2f
-
-                                        val curLeft = androidx.compose.ui.util.lerp(miniStart, 0f, sheetProgress)
-                                        val curRight = androidx.compose.ui.util.lerp(miniStart + miniWidth, size.width, sheetProgress)
-
-                                        val topRadius = 32.dp.toPx() * (1f - sheetProgress)
-                                        val bottomRadius = 16.dp.toPx() * (1f - sheetProgress)
-
-                                        val collapsedHeight = miniPlayerHeight.toPx()
-                                        val currentHeight = collapsedHeight + (size.height - collapsedHeight) * sheetProgress
-
-                                        shape = object : androidx.compose.ui.graphics.Shape {
-                                            override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
-                                                return androidx.compose.ui.graphics.Outline.Rounded(
-                                                    androidx.compose.ui.geometry.RoundRect(
-                                                        left = curLeft,
-                                                        top = 0f,
-                                                        right = curRight,
-                                                        bottom = currentHeight,
-                                                        topLeftCornerRadius = androidx.compose.ui.geometry.CornerRadius(topRadius),
-                                                        topRightCornerRadius = androidx.compose.ui.geometry.CornerRadius(topRadius),
-                                                        bottomLeftCornerRadius = androidx.compose.ui.geometry.CornerRadius(bottomRadius),
-                                                        bottomRightCornerRadius = androidx.compose.ui.geometry.CornerRadius(bottomRadius)
-                                                    )
-                                                )
-                                            }
-                                        }
+                                        shape = morphingSheetShape
                                         clip = true
                                     }
                                     .drawBehind {
+                                        val p = fractionState.value
                                         drawRect(fullColor)
                                         if (isDynamicCoverColorEnabled) {
-                                            val gradientBrush = Brush.verticalGradient(
-                                                colors = listOf(
-                                                    animatedFullColor,
-                                                    animatedGlowColor,
-                                                    animatedBottomColor
-                                                )
-                                            )
                                             drawRect(
-                                                brush = gradientBrush,
-                                                alpha = sheetProgress.coerceIn(0f, 1f)
+                                                brush = sheetGradientBrush,
+                                                alpha = p.coerceIn(0f, 1f)
                                             )
                                         }
-                                        drawRect(animatedMiniColor.copy(alpha = (1f - sheetProgress).coerceIn(0f, 1f)))
+                                        drawRect(animatedMiniColor.copy(alpha = (1f - p).coerceIn(0f, 1f)))
                                     }
                             ) {
                                 if (miniPlayerVisible) {
@@ -686,8 +705,8 @@ class MainActivity : BaseActivity() {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isGlobalUiVisible && fractionState.value <= 0.05f,
                             modifier = Modifier.align(Alignment.CenterStart),
-                            enter = androidx.compose.animation.slideInHorizontally(initialOffsetX = { -it }),
-                            exit = androidx.compose.animation.slideOutHorizontally(targetOffsetX = { -it })
+                            enter = androidx.compose.animation.slideInHorizontally(SalvationMotion.defaultSpatialIntOffset()) { -it } + fadeIn(SalvationMotion.fastEffectsFloat()),
+                            exit = androidx.compose.animation.slideOutHorizontally(SalvationMotion.defaultSpatialIntOffset()) { -it } + fadeOut(SalvationMotion.fastEffectsFloat())
                         ) {
                             DesktopNavigationRail(
                                 onSettingsClick = {
@@ -703,8 +722,8 @@ class MainActivity : BaseActivity() {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding(),
-                                enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it }),
-                                exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it })
+                                enter = slideInVertically(SalvationMotion.defaultSpatialIntOffset()) { it } + fadeIn(SalvationMotion.fastEffectsFloat()),
+                                exit = slideOutVertically(SalvationMotion.defaultSpatialIntOffset()) { it } + fadeOut(SalvationMotion.fastEffectsFloat())
                             ) {
                                 val player = getPlayer()
                                 val currentMediaItem = player?.currentMediaItem
@@ -783,8 +802,8 @@ class MainActivity : BaseActivity() {
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .navigationBarsPadding(),
-                                enter = androidx.compose.animation.slideInHorizontally(initialOffsetX = { it }),
-                                exit = androidx.compose.animation.slideOutHorizontally(targetOffsetX = { it })
+                                enter = androidx.compose.animation.slideInHorizontally(SalvationMotion.defaultSpatialIntOffset()) { it } + fadeIn(SalvationMotion.fastEffectsFloat()),
+                                exit = androidx.compose.animation.slideOutHorizontally(SalvationMotion.defaultSpatialIntOffset()) { it } + fadeOut(SalvationMotion.fastEffectsFloat())
                             ) {
                                 org.akanework.gramophone.ui.components.desktop.DesktopRightSidePanel(
                                     mainActivity = this@MainActivity,
@@ -810,8 +829,8 @@ class MainActivity : BaseActivity() {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isGlobalUiVisible && isBottomNavVisible,
                             modifier = Modifier.align(Alignment.BottomCenter),
-                            enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it }),
-                            exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it })
+                            enter = slideInVertically(SalvationMotion.defaultSpatialIntOffset()) { it } + fadeIn(SalvationMotion.fastEffectsFloat()),
+                            exit = slideOutVertically(SalvationMotion.defaultSpatialIntOffset()) { it } + fadeOut(SalvationMotion.fastEffectsFloat())
                         ) {
                             BottomNavComposeBlock(
                                 modifier = Modifier
@@ -940,11 +959,39 @@ class MainActivity : BaseActivity() {
                 ) {
                     AppTab.values().forEach { tab ->
                         val isSelected = currentBottomTab == tab
+                        val pillColor by animateColorAsState(
+                            targetValue = if (isSelected) colors.primary else Color.Transparent,
+                            animationSpec = SalvationMotion.buttonEffectsColor(),
+                            label = "railPillColor"
+                        )
+                        val pillScaleX = animateFloatAsState(
+                            targetValue = if (isSelected) 1f else 0.55f,
+                            animationSpec = SalvationMotion.buttonSpatialFloat(),
+                            label = "railPillScaleX"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
+                            animationSpec = SalvationMotion.buttonEffectsColor(),
+                            label = "railIconTint"
+                        )
+                        val iconScale = animateFloatAsState(
+                            targetValue = if (isSelected) 1.1f else 1f,
+                            animationSpec = SalvationMotion.playfulSpatialFloat(),
+                            label = "railIconScale"
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                            animationSpec = SalvationMotion.buttonEffectsColor(),
+                            label = "railLabelColor"
+                        )
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable {
+                                .expressiveClickable(
+                                    pressedScale = 0.90f,
+                                    enableHaptic = false
+                                ) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     switchTab(tab)
                                 }
@@ -953,18 +1000,29 @@ class MainActivity : BaseActivity() {
                             Box(
                                 modifier = Modifier
                                     .width(56.dp)
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        if (isSelected) colors.primary else Color.Transparent
-                                    ),
+                                    .height(32.dp),
                                 contentAlignment = Alignment.Center
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = pillScaleX.value
+                                        }
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(pillColor)
+                                )
                                 Icon(
                                     painter = painterResource(id = tab.iconRes),
                                     contentDescription = tab.title,
-                                    tint = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = iconTint,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .graphicsLayer {
+                                            val s = iconScale.value
+                                            scaleX = s
+                                            scaleY = s
+                                        }
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -974,18 +1032,19 @@ class MainActivity : BaseActivity() {
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 11.5.sp
                                 ),
-                                color = if (isSelected) colors.onSurface else colors.onSurfaceVariant
+                                color = labelColor
                             )
                         }
                     }
                 }
 
                 // Bottom: Settings
-                IconButton(
+                ExpressiveIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onSettingsClick()
                     },
+                    pressedScale = 1.12f,
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
@@ -1025,14 +1084,45 @@ class MainActivity : BaseActivity() {
             ) {
                 AppTab.values().forEach { tab ->
                     val isSelected = currentBottomTab == tab
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val pillBg by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        animationSpec = SalvationMotion.buttonEffectsColor(),
+                        label = "navPillBg"
+                    )
+                    val pillScaleX = animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0.45f,
+                        animationSpec = SalvationMotion.buttonSpatialFloat(),
+                        label = "navPillScale"
+                    )
+                    val iconTint by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = SalvationMotion.buttonEffectsColor(),
+                        label = "navIconTint"
+                    )
+                    val iconScale = animateFloatAsState(
+                        targetValue = if (isSelected) 1.12f else 1f,
+                        animationSpec = SalvationMotion.playfulSpatialFloat(),
+                        label = "navIconScale"
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = SalvationMotion.buttonEffectsColor(),
+                        label = "navLabelColor"
+                    )
+
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .expressivePressScale(
+                                interactionSource = interactionSource,
+                                pressedScale = 0.89f
+                            )
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = interactionSource,
                                 indication = null
                             ) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress) // 🔥 Вибрация
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 switchTab(tab)
                             }
                             .padding(vertical = 4.dp)
@@ -1041,18 +1131,31 @@ class MainActivity : BaseActivity() {
                         Box(
                             modifier = Modifier
                                 .width(56.dp)
-                                .height(30.dp)
-                                .background(
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(16.dp)
-                                ),
+                                .height(30.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = pillScaleX.value
+                                    }
+                                    .background(
+                                        color = pillBg,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                            )
                             Icon(
                                 painterResource(id = tab.iconRes),
                                 contentDescription = tab.title,
-                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        val s = iconScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                    }
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
@@ -1061,7 +1164,7 @@ class MainActivity : BaseActivity() {
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = labelColor,
                             fontSize = 13.sp
                         )
                     }
@@ -1219,8 +1322,8 @@ class MainActivity : BaseActivity() {
         }
 
         val finalCoverScale by animateFloatAsState(
-            targetValue = if (visuallyPlaying) 1f else 0.85f,
-            animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
+            targetValue = if (visuallyPlaying) 1f else 0.88f,
+            animationSpec = SalvationMotion.playfulSpatialFloat(),
             label = "playScale"
         )
 
@@ -1361,43 +1464,51 @@ class MainActivity : BaseActivity() {
         val curTextY = androidx.compose.ui.unit.lerp(miniTextY, fullTextY, motionProgress)
         val curTextWidth = androidx.compose.ui.unit.lerp(miniTextWidth, fullTextWidth, motionProgress)
 
-        val shouldAnimateAura = isPlaying && isForeground
-        val infiniteTransition = rememberInfiniteTransition(label = "aura")
-
-        val rawPulse by infiniteTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.2f,
-            animationSpec = infiniteRepeatable(tween(3000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "pulse"
-        )
-
-        val rawRotation by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(10000, easing = LinearEasing)),
-            label = "rotation"
-        )
-
-        val auraPulse = if (shouldAnimateAura) rawPulse else 1f
-        val auraRotation = if (shouldAnimateAura) rawRotation else 0f
+        // Gate ambient aura infinite transition strictly when playing, foreground, and visible
+        val shouldAnimateAura = isPlaying && isForeground && fraction > 0.05f
+        val auraPulseState: State<Float>?
+        val auraRotationState: State<Float>?
+        if (shouldAnimateAura) {
+            val infiniteTransition = rememberInfiniteTransition(label = "aura")
+            auraPulseState = infiniteTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.18f,
+                animationSpec = infiniteRepeatable(tween(3000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                label = "pulse"
+            )
+            auraRotationState = infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(10000, easing = LinearEasing)),
+                label = "rotation"
+            )
+        } else {
+            auraPulseState = null
+            auraRotationState = null
+        }
 
         val widthPx = with(density) { (screenWidthDp - 32.dp).toPx() }
         val spacingPx = with(density) { 32.dp.toPx() }
         val totalOffsetPx = widthPx + spacingPx
+        val miniTapInteraction = remember { MutableInteractionSource() }
+        val coverRadiusPxState = rememberUpdatedState(with(density) { curCoverRadius.toPx() })
+        val dynamicCoverShape = remember { ProviderRoundedShape { coverRadiusPxState.value } }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
                     if (fraction < 0.2f) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onExpand()
-                            }
-                        )
+                        Modifier
+                            .expressivePressScale(miniTapInteraction, pressedScale = 0.97f)
+                            .clickable(
+                                interactionSource = miniTapInteraction,
+                                indication = null,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onExpand()
+                                }
+                            )
                     } else Modifier
                 )
         ) {
@@ -1460,9 +1571,11 @@ class MainActivity : BaseActivity() {
                             horizontalArrangement = Arrangement.Start,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilledTonalIconButton(
+                            ExpressiveFilledTonalIconButton(
                                 onClick = onClose,
-                                shape = CircleShape,
+                                restingCorner = 21.dp,
+                                pressedCorner = 12.dp,
+                                pressedScale = 1.08f,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
                                     contentColor = MaterialTheme.colorScheme.onSurface
@@ -1506,9 +1619,47 @@ class MainActivity : BaseActivity() {
                                 modifier = Modifier
                                     .fillMaxHeight(0.92f)
                                     .aspectRatio(1f)
-                                    .scale(finalCoverScale)
-                                    .shadow(elevation = if (visuallyPlaying) 16.dp else 4.dp, shape = RoundedCornerShape(24.dp))
-                                    .clip(RoundedCornerShape(24.dp)),
+                                    .pointerInput(widthPx, prevCoverUrl, nextCoverUrl) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { isDragging = true },
+                                            onDragEnd = {
+                                                isDragging = false
+                                                val threshold = widthPx * 0.2f
+                                                coroutineScope.launch {
+                                                    if (dragOffset.value > threshold && prevCoverUrl.isNotEmpty()) {
+                                                        dragOffset.animateTo(totalOffsetPx, SalvationMotion.fastSpatialFloat())
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        getPlayer()?.seekToPrevious()
+                                                    } else if (dragOffset.value < -threshold && nextCoverUrl.isNotEmpty()) {
+                                                        dragOffset.animateTo(-totalOffsetPx, SalvationMotion.fastSpatialFloat())
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        getPlayer()?.seekToNext()
+                                                    } else {
+                                                        dragOffset.animateTo(0f, SalvationMotion.playfulSpatialFloat())
+                                                    }
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                isDragging = false
+                                                coroutineScope.launch { dragOffset.animateTo(0f, SalvationMotion.playfulSpatialFloat()) }
+                                            }
+                                        ) { change, dragAmount ->
+                                            change.consume()
+                                            coroutineScope.launch { dragOffset.snapTo(dragOffset.value + dragAmount) }
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        val dx = dragOffset.value
+                                        val dragFrac = (kotlin.math.abs(dx) / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        val s = finalCoverScale * (1f - dragFrac * 0.08f)
+                                        translationX = dx * 0.65f
+                                        rotationZ = (dx / widthPx.coerceAtLeast(1f)) * 5f
+                                        scaleX = s
+                                        scaleY = s
+                                        shadowElevation = if (visuallyPlaying) 16.dp.toPx() else 4.dp.toPx()
+                                        shape = RoundedCornerShape(24.dp)
+                                        clip = true
+                                    },
                                 shape = RoundedCornerShape(24.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
@@ -1574,7 +1725,7 @@ class MainActivity : BaseActivity() {
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .clickable {
+                                        .expressiveClickable(pressedScale = 0.94f) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             org.akanework.gramophone.ui.fragments.QueueBottomSheetFragment().show(this@MainActivity.supportFragmentManager, "QUEUE_SHEET")
                                         }
@@ -1603,12 +1754,14 @@ class MainActivity : BaseActivity() {
                                     }
                                 }
 
-                                FilledTonalIconButton(
+                                ExpressiveFilledTonalIconButton(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         org.akanework.gramophone.ui.fragments.PlayerMenuBottomSheet().show(this@MainActivity.supportFragmentManager, "PLAYER_MENU_SHEET")
                                     },
-                                    shape = CircleShape,
+                                    restingCorner = 21.dp,
+                                    pressedCorner = 12.dp,
+                                    pressedScale = 1.08f,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
                                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -1648,7 +1801,9 @@ class MainActivity : BaseActivity() {
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
                                             color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { showAudioFidelitySheet = true }
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .expressiveClickable(pressedScale = 0.92f) { showAudioFidelitySheet = true }
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1685,82 +1840,52 @@ class MainActivity : BaseActivity() {
                                 )
                             }
 
-                            // 2. Слайдер
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                SquigglySlider(
-                                    position = currentPosition,
-                                    duration = trackDuration,
-                                    isPlaying = isPlaying,
-                                    activeColor = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
-                                    onValueChange = { newValue ->
-                                        currentPosition = newValue
-                                        progressHandler.removeCallbacks(progressRunnable)
-                                    },
-                                    onValueChangeFinished = {
-                                        getPlayer()?.seekTo(currentPosition.toLong())
-                                        if (isPlaying) progressHandler.post(progressRunnable)
-                                    }
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(formatTime(currentPosition.toLong()), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(formatTime(trackDuration.toLong()), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // 2. Слайдер (изолирован от перекомпозиции всего плеера)
+                            PlayerProgressSection(
+                                positionProvider = { currentPosition },
+                                durationProvider = { trackDuration },
+                                isPlaying = isPlaying,
+                                activeColor = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
+                                horizontalTimePadding = 6.dp,
+                                onValueChange = { newValue ->
+                                    currentPosition = newValue
+                                    progressHandler.removeCallbacks(progressRunnable)
+                                },
+                                onValueChangeFinished = {
+                                    getPlayer()?.seekTo(currentPosition.toLong())
+                                    if (isPlaying) progressHandler.post(progressRunnable)
                                 }
-                            }
+                            )
 
-                            // 3. Кнопки воспроизведения (Prev, Play/Pause, Next)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(60.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
-                                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        getPlayer()?.seekToPrevious()
-                                    }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.SkipPrevious, "Prev", modifier = Modifier.size(28.dp), tint = dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurface)
-                                    }
+                            // 3. Экспрессивные соединенные кнопки воспроизведения (Landscape)
+                            ExpressiveConnectedPlaybackRow(
+                                isPlaying = isPlaying,
+                                isLoading = (org.akanework.gramophone.logic.utils.SmartPlaybackManager.isResolving || getPlayer()?.playbackState == androidx.media3.common.Player.STATE_BUFFERING) && !isPlaying,
+                                rowHeight = 60.dp,
+                                basePlayWeight = 1.38f,
+                                restingSideCorner = 24.dp,
+                                pausedPlayCorner = 30.dp,
+                                playingPlayCorner = 18.dp,
+                                pressedPlayCorner = 14.dp,
+                                sideContainerColor = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+                                sideContentColor = dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurface,
+                                playContainerColor = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
+                                playContentColor = dynamicArtworkColors?.playerOnPrimary ?: MaterialTheme.colorScheme.onPrimary,
+                                sideIconSize = 28.dp,
+                                playIconSize = 30.dp,
+                                onPrev = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    getPlayer()?.seekToPrevious()
+                                },
+                                onPlayPause = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    getPlayer()?.let { if (it.isPlaying) it.pause() else it.play() }
+                                },
+                                onNext = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    getPlayer()?.seekToNext()
                                 }
-
-                                Surface(
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1.3f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        getPlayer()?.let { if (it.isPlaying) it.pause() else it.play() }
-                                    }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            painter = painterResource(id = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                                            contentDescription = "Play/Pause",
-                                            tint = dynamicArtworkColors?.playerOnPrimary ?: MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
-                                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        getPlayer()?.seekToNext()
-                                    }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.SkipNext, "Next", modifier = Modifier.size(28.dp), tint = dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurface)
-                                    }
-                                }
-                            }
+                            )
 
                             // 4. Сегментированная капсула
                             Surface(
@@ -1930,7 +2055,7 @@ class MainActivity : BaseActivity() {
                             .padding(end = 12.dp)
                             .height(42.dp)
                             .clip(CircleShape)
-                            .clickable {
+                            .expressiveClickable(pressedScale = 0.95f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 org.akanework.gramophone.ui.fragments.QueueBottomSheetFragment().show(this@MainActivity.supportFragmentManager, "QUEUE_SHEET")
                             }
@@ -2076,12 +2201,23 @@ class MainActivity : BaseActivity() {
                                 strokeWidth = 2.2.dp
                             )
                         } else {
-                            Icon(
-                                painterResource(id = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                                contentDescription = "Play/Pause",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            AnimatedContent(
+                                targetState = isPlaying,
+                                transitionSpec = {
+                                    (scaleIn(SalvationMotion.buttonSpatialFloat(), initialScale = 0.65f) +
+                                        fadeIn(SalvationMotion.buttonEffectsFloat())) togetherWith
+                                        (scaleOut(SalvationMotion.buttonSpatialFloat(), targetScale = 0.65f) +
+                                            fadeOut(SalvationMotion.buttonEffectsFloat()))
+                                },
+                                label = "miniPlayIcon"
+                            ) { playing ->
+                                Icon(
+                                    painterResource(id = if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                                    contentDescription = "Play/Pause",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -2116,29 +2252,29 @@ class MainActivity : BaseActivity() {
                     .size(curCoverSize)
                     .then(
                         if (fraction > 0.85f) {
-                            Modifier.pointerInput(Unit) {
+                            Modifier.pointerInput(widthPx, prevCoverUrl, nextCoverUrl) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { isDragging = true },
                                     onDragEnd = {
                                         isDragging = false
-                                        val threshold = widthPx * 0.25f
+                                        val threshold = widthPx * 0.22f
                                         coroutineScope.launch {
                                             if (dragOffset.value > threshold && prevCoverUrl.isNotEmpty()) {
-                                                dragOffset.animateTo(totalOffsetPx, tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                                dragOffset.animateTo(totalOffsetPx, SalvationMotion.fastSpatialFloat())
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 getPlayer()?.seekToPrevious()
                                             } else if (dragOffset.value < -threshold && nextCoverUrl.isNotEmpty()) {
-                                                dragOffset.animateTo(-totalOffsetPx, tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                                dragOffset.animateTo(-totalOffsetPx, SalvationMotion.fastSpatialFloat())
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 getPlayer()?.seekToNext()
                                             } else {
-                                                dragOffset.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 400f))
+                                                dragOffset.animateTo(0f, SalvationMotion.playfulSpatialFloat())
                                             }
                                         }
                                     },
                                     onDragCancel = {
                                         isDragging = false
-                                        coroutineScope.launch { dragOffset.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 400f)) }
+                                        coroutineScope.launch { dragOffset.animateTo(0f, SalvationMotion.playfulSpatialFloat()) }
                                     }
                                 ) { change, dragAmount ->
                                     change.consume()
@@ -2154,9 +2290,11 @@ class MainActivity : BaseActivity() {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .scale(auraPulse)
                             .graphicsLayer {
-                                rotationZ = auraRotation
+                                val pulse = auraPulseState?.value ?: 1f
+                                scaleX = pulse
+                                scaleY = pulse
+                                rotationZ = auraRotationState?.value ?: 0f
                                 alpha = (1f - fraction * 2.5f).coerceIn(0f, 1f)
                             }
                             .drawBehind {
@@ -2179,8 +2317,11 @@ class MainActivity : BaseActivity() {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .scale(1.18f)
                             .graphicsLayer {
+                                val pulse = auraPulseState?.value ?: 1f
+                                val s = 1.12f * (0.94f + 0.06f * pulse)
+                                scaleX = s
+                                scaleY = s
                                 alpha = ((fraction - 0.5f) / 0.5f) * 0.42f
                             }
                             .drawBehind {
@@ -2202,12 +2343,12 @@ class MainActivity : BaseActivity() {
                 val rightProgress = (dragOffset.value / widthPx).coerceIn(0f, 1f)
                 val maxProgress = maxOf(leftProgress, rightProgress)
 
-                val dragScaleFactor = if (fraction > 0.85f) (1f - (maxProgress * 0.15f)) else 1f
-                val dragAlphaFactor = if (fraction > 0.85f) (1f - (maxProgress * 0.5f)) else 1f
+                val dragScaleFactor = if (fraction > 0.85f) (1f - (maxProgress * 0.10f)) else 1f
+                val dragAlphaFactor = if (fraction > 0.85f) (1f - (maxProgress * 0.42f)) else 1f
 
                 if (fraction > 0.85f && prevCoverUrl.isNotEmpty() && prevImageRequest != null) {
-                    val prevScale = 0.85f + (rightProgress * 0.15f)
-                    val prevAlpha = 0.5f + (rightProgress * 0.5f)
+                    val prevScale = 0.86f + (rightProgress * 0.14f)
+                    val prevAlpha = 0.45f + (rightProgress * 0.55f)
                     AsyncImage(
                         model = prevImageRequest,
                         contentDescription = "Prev Cover",
@@ -2219,7 +2360,8 @@ class MainActivity : BaseActivity() {
                                 scaleX = prevScale
                                 scaleY = prevScale
                                 alpha = prevAlpha
-                                shape = RoundedCornerShape(curCoverRadius)
+                                rotationZ = -3f * (1f - rightProgress)
+                                shape = dynamicCoverShape
                                 clip = true
                             }
                     )
@@ -2233,18 +2375,20 @@ class MainActivity : BaseActivity() {
                         .fillMaxSize()
                         .graphicsLayer {
                             translationX = if (fraction > 0.85f) dragOffset.value else 0f
-                            scaleX = dragScaleFactor
-                            scaleY = dragScaleFactor
+                            val s = dragScaleFactor * (if (fraction > 0.85f) finalCoverScale else 1f)
+                            scaleX = s
+                            scaleY = s
+                            rotationZ = if (fraction > 0.85f) (dragOffset.value / widthPx.coerceAtLeast(1f)) * 5f else 0f
                             alpha = dragAlphaFactor
                             shadowElevation = if (visuallyPlaying && fraction > 0.8f) (20.dp.toPx() * fraction) else 0f
-                            shape = RoundedCornerShape(curCoverRadius)
+                            shape = dynamicCoverShape
                             clip = true
                         }
                 )
 
                 if (fraction > 0.85f && nextCoverUrl.isNotEmpty() && nextImageRequest != null) {
-                    val nextScale = 0.85f + (leftProgress * 0.15f)
-                    val nextAlpha = 0.5f + (leftProgress * 0.5f)
+                    val nextScale = 0.86f + (leftProgress * 0.14f)
+                    val nextAlpha = 0.45f + (leftProgress * 0.55f)
                     AsyncImage(
                         model = nextImageRequest,
                         contentDescription = "Next Cover",
@@ -2256,7 +2400,8 @@ class MainActivity : BaseActivity() {
                                 scaleX = nextScale
                                 scaleY = nextScale
                                 alpha = nextAlpha
-                                shape = RoundedCornerShape(curCoverRadius)
+                                rotationZ = 3f * (1f - leftProgress)
+                                shape = dynamicCoverShape
                                 clip = true
                             }
                     )
@@ -2305,7 +2450,7 @@ class MainActivity : BaseActivity() {
                             modifier = Modifier
                                 .graphicsLayer { alpha = ((fraction - 0.4f) / 0.6f).coerceIn(0f, 1f) }
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { showAudioFidelitySheet = true }
+                                .expressiveClickable(pressedScale = 0.92f) { showAudioFidelitySheet = true }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -2345,7 +2490,7 @@ class MainActivity : BaseActivity() {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.clickable {
+                    modifier = Modifier.expressiveClickable(pressedScale = 0.96f) {
                         val artistId = getPlayer()?.currentMediaItem?.mediaMetadata?.extras?.getString("ARTIST_ID")
                         if (!artistId.isNullOrBlank()) {
                             startFragment(org.akanework.gramophone.ui.fragments.ArtistFragment.newInstance(artistId))
@@ -2368,11 +2513,15 @@ class MainActivity : BaseActivity() {
                             translationY = 28f * (1f - controlsProgress)
                         }
                 ) {
-                    // Интерактивный баннер следующего трека (Next Track Pill с динамическими цветами)
+                    // Интерактивный баннер следующего трека (Next Track Pill с M3 Expressive пружиной)
                     AnimatedVisibility(
                         visible = showNextTrack && nextTrackName.isNotEmpty(),
-                        enter = fadeIn(tween(350)) + slideInVertically(tween(350)) { it / 2 } + androidx.compose.animation.scaleIn(tween(350), initialScale = 0.92f),
-                        exit = fadeOut(tween(250)) + slideOutVertically(tween(250)) { it / 2 } + androidx.compose.animation.scaleOut(tween(250), targetScale = 0.92f)
+                        enter = fadeIn(SalvationMotion.defaultEffectsFloat()) +
+                            slideInVertically(SalvationMotion.defaultSpatialIntOffset()) { it / 2 } +
+                            androidx.compose.animation.scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.90f),
+                        exit = fadeOut(SalvationMotion.fastEffectsFloat()) +
+                            slideOutVertically(SalvationMotion.defaultSpatialIntOffset()) { it / 2 } +
+                            androidx.compose.animation.scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.90f)
                     ) {
                         Surface(
                             shape = CircleShape,
@@ -2381,7 +2530,7 @@ class MainActivity : BaseActivity() {
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .clip(CircleShape)
-                                .clickable {
+                                .expressiveClickable(pressedScale = 0.95f) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     getPlayer()?.seekToNext()
                                 }
@@ -2414,152 +2563,56 @@ class MainActivity : BaseActivity() {
                         }
                     }
 
-                    Box(modifier = Modifier.fillMaxWidth().height(sliderHeight).padding(horizontal = 8.dp)) {
-                        SquigglySlider(
-                            position = currentPosition,
-                            duration = trackDuration,
-                            isPlaying = isPlaying,
-                            activeColor = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
-                            onValueChange = { newValue ->
-                                currentPosition = newValue
-                                progressHandler.removeCallbacks(progressRunnable)
-                            },
-                            onValueChangeFinished = {
-                                getPlayer()?.seekTo(currentPosition.toLong())
-                                if (isPlaying) progressHandler.post(progressRunnable)
-                            }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            formatTime(currentPosition.toLong()),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            formatTime(trackDuration.toLong()),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    PlayerProgressSection(
+                        positionProvider = { currentPosition },
+                        durationProvider = { trackDuration },
+                        isPlaying = isPlaying,
+                        activeColor = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
+                        sliderHeight = sliderHeight,
+                        horizontalSliderPadding = 8.dp,
+                        horizontalTimePadding = 24.dp,
+                        onValueChange = { newValue ->
+                            currentPosition = newValue
+                            progressHandler.removeCallbacks(progressRunnable)
+                        },
+                        onValueChangeFinished = {
+                            getPlayer()?.seekTo(currentPosition.toLong())
+                            if (isPlaying) progressHandler.post(progressRunnable)
+                        }
+                    )
 
                     Spacer(modifier = Modifier.height(controlsToTimeGap))
 
-                    // Экспрессивные соединенные кнопки Prev / Play-Pause / Next (PixelPlayer Animated Controls)
-                    var pressedAction by remember { mutableStateOf<String?>(null) }
-                    LaunchedEffect(pressedAction) {
-                        if (pressedAction != null) {
-                            kotlinx.coroutines.delay(200)
-                            pressedAction = null
+                    // Экспрессивные соединенные кнопки Prev / Play-Pause / Next (M3 Expressive Connected Group)
+                    ExpressiveConnectedPlaybackRow(
+                        isPlaying = isPlaying,
+                        isLoading = (org.akanework.gramophone.logic.utils.SmartPlaybackManager.isResolving || getPlayer()?.playbackState == androidx.media3.common.Player.STATE_BUFFERING) && !isPlaying,
+                        rowHeight = 76.dp,
+                        basePlayWeight = 1.55f,
+                        restingSideCorner = 32.dp,
+                        pausedPlayCorner = 38.dp,
+                        playingPlayCorner = 22.dp,
+                        pressedPlayCorner = 16.dp,
+                        sideContainerColor = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+                        sideContentColor = dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurface,
+                        playContainerColor = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
+                        playContentColor = dynamicArtworkColors?.playerOnPrimary ?: MaterialTheme.colorScheme.onPrimary,
+                        sideIconSize = 32.dp,
+                        playIconSize = 38.dp,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        onPrev = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            getPlayer()?.seekToPrevious()
+                        },
+                        onPlayPause = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            getPlayer()?.let { if (it.isPlaying) it.pause() else it.play() }
+                        },
+                        onNext = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            getPlayer()?.seekToNext()
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(76.dp)
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val prevWeight by animateFloatAsState(
-                            targetValue = if (pressedAction == "PREV") 1.25f else 1f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            label = "prevWeight"
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(32.dp),
-                            color = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
-                            modifier = Modifier
-                                .weight(prevWeight)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(32.dp))
-                                .clickable {
-                                    pressedAction = "PREV"
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    getPlayer()?.seekToPrevious()
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.SkipPrevious,
-                                    "Prev",
-                                    modifier = Modifier.size(32.dp),
-                                    tint = dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-
-                        // Экспрессивная кнопка Play/Pause (Морфинг круга в суперэллипс)
-                        val playWeight by animateFloatAsState(
-                            targetValue = if (pressedAction == "PLAY") 1.8f else 1.55f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            label = "playWeight"
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(32.dp),
-                            color = dynamicArtworkColors?.accentColor ?: MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .weight(playWeight)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(32.dp))
-                                .clickable {
-                                    pressedAction = "PLAY"
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    getPlayer()?.let { if (it.isPlaying) it.pause() else it.play() }
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                val isLoading = (org.akanework.gramophone.logic.utils.SmartPlaybackManager.isResolving || getPlayer()?.playbackState == androidx.media3.common.Player.STATE_BUFFERING) && !isPlaying
-                                if (isLoading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(34.dp),
-                                        color = dynamicArtworkColors?.playerOnPrimary ?: MaterialTheme.colorScheme.onPrimary,
-                                        strokeWidth = 3.5.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        painterResource(id = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                                        contentDescription = "Play/Pause",
-                                        tint = dynamicArtworkColors?.playerOnPrimary ?: MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(38.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        val nextWeight by animateFloatAsState(
-                            targetValue = if (pressedAction == "NEXT") 1.25f else 1f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            label = "nextWeight"
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(32.dp),
-                            color = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
-                            modifier = Modifier
-                                .weight(nextWeight)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(32.dp))
-                                .clickable {
-                                    pressedAction = "NEXT"
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    getPlayer()?.seekToNext()
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.SkipNext,
-                                    "Next",
-                                    modifier = Modifier.size(32.dp),
-                                    tint = dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
+                    )
 
                     Spacer(modifier = Modifier.height(actionsToControlsGap))
 
@@ -2575,11 +2628,11 @@ class MainActivity : BaseActivity() {
                         // 1. Shuffle
                         val shuffleActiveBg = dynamicArtworkColors?.playerActiveContainer ?: MaterialTheme.colorScheme.primaryContainer
                         val shuffleInactiveBg = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f)
-                        val shuffleBg by animateColorAsState(if (isShuffle) shuffleActiveBg else shuffleInactiveBg, tween(250), label = "shufBg")
+                        val shuffleBg by animateColorAsState(if (isShuffle) shuffleActiveBg else shuffleInactiveBg, SalvationMotion.buttonEffectsColor(), label = "shufBg")
                         val shuffleFg by animateColorAsState(
                             if (isShuffle) (dynamicArtworkColors?.playerOnActiveContainer ?: MaterialTheme.colorScheme.onPrimaryContainer)
                             else (dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurfaceVariant),
-                            tween(250), label = "shufFg"
+                            SalvationMotion.buttonEffectsColor(), label = "shufFg"
                         )
                         PillSegmentButton(
                             onClick = {
@@ -2604,15 +2657,15 @@ class MainActivity : BaseActivity() {
                             )
                         }
 
-                        // 2. Loop
-                        val currentRepeatMode = getPlayer()?.repeatMode ?: androidx.media3.common.Player.REPEAT_MODE_OFF
+                        // 2. Loop (reactive repeatModeState!)
                         val loopActiveBg = dynamicArtworkColors?.playerActiveContainer ?: MaterialTheme.colorScheme.secondaryContainer
                         val loopInactiveBg = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f)
-                        val loopBg by animateColorAsState(if (isLoop) loopActiveBg else loopInactiveBg, tween(250), label = "loopBg")
+                        val isLoopActive = repeatModeState != androidx.media3.common.Player.REPEAT_MODE_OFF
+                        val loopBg by animateColorAsState(if (isLoopActive) loopActiveBg else loopInactiveBg, SalvationMotion.buttonEffectsColor(), label = "loopBg")
                         val loopFg by animateColorAsState(
-                            if (isLoop) (dynamicArtworkColors?.playerOnActiveContainer ?: MaterialTheme.colorScheme.onSecondaryContainer)
+                            if (isLoopActive) (dynamicArtworkColors?.playerOnActiveContainer ?: MaterialTheme.colorScheme.onSecondaryContainer)
                             else (dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurfaceVariant),
-                            tween(250), label = "loopFg"
+                            SalvationMotion.buttonEffectsColor(), label = "loopFg"
                         )
                         PillSegmentButton(
                             onClick = {
@@ -2624,6 +2677,8 @@ class MainActivity : BaseActivity() {
                                     else -> androidx.media3.common.Player.REPEAT_MODE_OFF
                                 }
                                 p.repeatMode = newMode
+                                repeatModeState = newMode
+                                isLoop = newMode != androidx.media3.common.Player.REPEAT_MODE_OFF
                             },
                             position = PillPosition.MIDDLE,
                             containerColor = loopBg,
@@ -2634,22 +2689,39 @@ class MainActivity : BaseActivity() {
                             cornerRadius = 26.dp,
                             innerRadius = 6.dp
                         ) {
-                            Icon(
-                                imageVector = if (currentRepeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                contentDescription = "Repeat",
-                                modifier = Modifier.size(24.dp)
-                            )
+                            AnimatedContent(
+                                targetState = repeatModeState == androidx.media3.common.Player.REPEAT_MODE_ONE,
+                                transitionSpec = {
+                                    (scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.65f) + fadeIn(SalvationMotion.fastEffectsFloat())) togetherWith
+                                        (scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.65f) + fadeOut(SalvationMotion.fastEffectsFloat()))
+                                },
+                                label = "repeatIcon"
+                            ) { isOne ->
+                                Icon(
+                                    imageVector = if (isOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    contentDescription = "Repeat",
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
 
-                        // 3. Favorite
+                        // 3. Favorite with playful burst pop
                         val likeActiveBg = dynamicArtworkColors?.playerActiveContainer ?: MaterialTheme.colorScheme.tertiaryContainer
                         val likeInactiveBg = dynamicArtworkColors?.playerContainer ?: MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f)
-                        val likeBg by animateColorAsState(if (isLiked) likeActiveBg else likeInactiveBg, tween(250), label = "likeBg")
+                        val likeBg by animateColorAsState(if (isLiked) likeActiveBg else likeInactiveBg, SalvationMotion.fastEffectsColor(), label = "likeBg")
                         val likeFg by animateColorAsState(
                             if (isLiked) (dynamicArtworkColors?.playerOnActiveContainer ?: MaterialTheme.colorScheme.onTertiaryContainer)
                             else (dynamicArtworkColors?.playerOnContainer ?: MaterialTheme.colorScheme.onSurfaceVariant),
-                            tween(250), label = "likeFg"
+                            SalvationMotion.fastEffectsColor(), label = "likeFg"
                         )
+                        val heartBurst = remember { Animatable(1f) }
+                        LaunchedEffect(isLiked) {
+                            if (isLiked) {
+                                heartBurst.snapTo(0.76f)
+                                heartBurst.animateTo(1.26f, SalvationMotion.fastSpatialFloat())
+                                heartBurst.animateTo(1f, SalvationMotion.playfulSpatialFloat())
+                            }
+                        }
                         PillSegmentButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2658,7 +2730,7 @@ class MainActivity : BaseActivity() {
                                 val newLikeState = !isLiked
                                 isLiked = newLikeState
                                 if (newLikeState) LikeCache.add(currentTrackId, title = trackTitle, artist = trackArtist) else LikeCache.remove(currentTrackId, title = trackTitle, artist = trackArtist)
-                                CoroutineScope(Dispatchers.IO).launch {
+                                coroutineScope.launch(Dispatchers.IO) {
                                     try {
                                         val api = org.akanework.gramophone.logic.api.NetworkClient.getApi(this@MainActivity)
                                         if (newLikeState) api.likeTrack(currentTrackId).execute() else api.unlikeTrack(currentTrackId).execute()
@@ -2674,11 +2746,26 @@ class MainActivity : BaseActivity() {
                             cornerRadius = 26.dp,
                             innerRadius = 6.dp
                         ) {
-                            Icon(
-                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Favorite",
-                                modifier = Modifier.size(24.dp)
-                            )
+                            AnimatedContent(
+                                targetState = isLiked,
+                                transitionSpec = {
+                                    (scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.65f) + fadeIn(SalvationMotion.fastEffectsFloat())) togetherWith
+                                        (scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.65f) + fadeOut(SalvationMotion.fastEffectsFloat()))
+                                },
+                                label = "playerLikeIcon"
+                            ) { liked ->
+                                Icon(
+                                    imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Favorite",
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .graphicsLayer {
+                                            val b = heartBurst.value
+                                            scaleX = b
+                                            scaleY = b
+                                        }
+                                )
+                            }
                         }
                     }
                 }
@@ -2687,23 +2774,23 @@ class MainActivity : BaseActivity() {
             // 6. LYRICS FULLSCREEN OVERLAY
             androidx.compose.animation.AnimatedVisibility(
                 visible = showLyricsScreen,
-                enter = androidx.compose.animation.fadeIn(tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                enter = androidx.compose.animation.fadeIn(SalvationMotion.fastEffectsFloat()) +
                         androidx.compose.animation.slideInVertically(
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = SalvationMotion.defaultSpatialIntOffset(),
                             initialOffsetY = { it }
                         ) +
                         androidx.compose.animation.scaleIn(
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            initialScale = 0.92f
+                            animationSpec = SalvationMotion.defaultSpatialFloat(),
+                            initialScale = 0.93f
                         ),
-                exit = androidx.compose.animation.fadeOut(tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing)) +
+                exit = androidx.compose.animation.fadeOut(SalvationMotion.fastEffectsFloat()) +
                        androidx.compose.animation.slideOutVertically(
-                           animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing),
+                           animationSpec = SalvationMotion.defaultSpatialIntOffset(),
                            targetOffsetY = { it }
                        ) +
                        androidx.compose.animation.scaleOut(
-                           animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing),
-                           targetScale = 0.92f
+                           animationSpec = SalvationMotion.defaultSpatialFloat(),
+                           targetScale = 0.93f
                        )
             ) {
                 org.akanework.gramophone.ui.components.LyricsScreen(
@@ -2749,12 +2836,12 @@ class MainActivity : BaseActivity() {
     ) {
         val containerColor by animateColorAsState(
             targetValue = if (isActive) activeBg else Color.Transparent,
-            animationSpec = tween(200),
+            animationSpec = SalvationMotion.buttonEffectsColor(),
             label = "segContainer"
         )
         val contentColor by animateColorAsState(
             targetValue = if (isActive) activeFg else MaterialTheme.colorScheme.onSurfaceVariant,
-            animationSpec = tween(200),
+            animationSpec = SalvationMotion.buttonEffectsColor(),
             label = "segContent"
         )
 
@@ -2764,7 +2851,7 @@ class MainActivity : BaseActivity() {
             modifier = modifier
                 .fillMaxHeight()
                 .clip(CircleShape)
-                .clickable(onClick = onClick)
+                .expressiveClickable(pressedScale = 0.92f, onClick = onClick)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -2773,6 +2860,248 @@ class MainActivity : BaseActivity() {
                     tint = contentColor,
                     modifier = Modifier.size(22.dp)
                 )
+            }
+        }
+    }
+
+    @Composable
+    private fun PlayerProgressSection(
+        positionProvider: () -> Float,
+        durationProvider: () -> Float,
+        isPlaying: Boolean,
+        activeColor: Color,
+        sliderHeight: androidx.compose.ui.unit.Dp? = null,
+        horizontalSliderPadding: androidx.compose.ui.unit.Dp = 0.dp,
+        horizontalTimePadding: androidx.compose.ui.unit.Dp = 6.dp,
+        onValueChange: (Float) -> Unit,
+        onValueChangeFinished: () -> Unit
+    ) {
+        val pos = positionProvider()
+        val dur = durationProvider()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (sliderHeight != null) Modifier.height(sliderHeight) else Modifier)
+                    .padding(horizontal = horizontalSliderPadding)
+            ) {
+                SquigglySlider(
+                    position = pos,
+                    duration = dur,
+                    isPlaying = isPlaying,
+                    activeColor = activeColor,
+                    onValueChange = onValueChange,
+                    onValueChangeFinished = onValueChangeFinished
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalTimePadding),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    formatTime(pos.toLong()),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    formatTime(dur.toLong()),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun ExpressiveConnectedPlaybackRow(
+        isPlaying: Boolean,
+        isLoading: Boolean,
+        rowHeight: androidx.compose.ui.unit.Dp,
+        basePlayWeight: Float,
+        restingSideCorner: androidx.compose.ui.unit.Dp,
+        pausedPlayCorner: androidx.compose.ui.unit.Dp,
+        playingPlayCorner: androidx.compose.ui.unit.Dp,
+        pressedPlayCorner: androidx.compose.ui.unit.Dp,
+        sideContainerColor: Color,
+        sideContentColor: Color,
+        playContainerColor: Color,
+        playContentColor: Color,
+        sideIconSize: androidx.compose.ui.unit.Dp,
+        playIconSize: androidx.compose.ui.unit.Dp,
+        modifier: Modifier = Modifier,
+        onPrev: () -> Unit,
+        onPlayPause: () -> Unit,
+        onNext: () -> Unit
+    ) {
+        val prevInteraction = remember { MutableInteractionSource() }
+        val playInteraction = remember { MutableInteractionSource() }
+        val nextInteraction = remember { MutableInteractionSource() }
+
+        val prevPressed by rememberExpressivePressedState(prevInteraction, minPressDurationMs = 165L)
+        val playPressed by rememberExpressivePressedState(playInteraction, minPressDurationMs = 165L)
+        val nextPressed by rememberExpressivePressedState(nextInteraction, minPressDurationMs = 165L)
+
+        // Neighbor-push M3 Expressive button group physics
+        val prevWeight by animateFloatAsState(
+            targetValue = when {
+                prevPressed -> 1.24f
+                playPressed || nextPressed -> 0.90f
+                else -> 1f
+            },
+            animationSpec = SalvationMotion.buttonSpatialFloat(),
+            label = "prevWeight"
+        )
+        val playWeight by animateFloatAsState(
+            targetValue = when {
+                playPressed -> basePlayWeight + 0.28f
+                prevPressed || nextPressed -> (basePlayWeight - 0.14f).coerceAtLeast(1.1f)
+                else -> basePlayWeight
+            },
+            animationSpec = SalvationMotion.buttonSpatialFloat(),
+            label = "playWeight"
+        )
+        val nextWeight by animateFloatAsState(
+            targetValue = when {
+                nextPressed -> 1.24f
+                playPressed || prevPressed -> 0.90f
+                else -> 1f
+            },
+            animationSpec = SalvationMotion.buttonSpatialFloat(),
+            label = "nextWeight"
+        )
+
+        // True Play/Pause superellipse shape morphing (circle paused -> squircle playing -> compact pressed)
+        val playCornerState = animateDpAsState(
+            targetValue = when {
+                playPressed -> pressedPlayCorner
+                isPlaying -> playingPlayCorner
+                else -> pausedPlayCorner
+            },
+            animationSpec = SalvationMotion.playfulSpatialDp(),
+            label = "playMorphCorner"
+        )
+        val sideCornerPrevState = animateDpAsState(
+            targetValue = if (prevPressed) 16.dp else restingSideCorner,
+            animationSpec = SalvationMotion.buttonSpatialDp(),
+            label = "prevCorner"
+        )
+        val sideCornerNextState = animateDpAsState(
+            targetValue = if (nextPressed) 16.dp else restingSideCorner,
+            animationSpec = SalvationMotion.buttonSpatialDp(),
+            label = "nextCorner"
+        )
+
+        val playShape = remember(playCornerState) {
+            org.akanework.gramophone.ui.components.motion.DynamicUniformRoundedShape(playCornerState)
+        }
+        val prevShape = remember(sideCornerPrevState) {
+            org.akanework.gramophone.ui.components.motion.DynamicUniformRoundedShape(sideCornerPrevState)
+        }
+        val nextShape = remember(sideCornerNextState) {
+            org.akanework.gramophone.ui.components.motion.DynamicUniformRoundedShape(sideCornerNextState)
+        }
+
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(rowHeight),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onPrev,
+                shape = prevShape,
+                color = sideContainerColor,
+                contentColor = sideContentColor,
+                interactionSource = prevInteraction,
+                modifier = Modifier
+                    .weight(prevWeight)
+                    .fillMaxHeight()
+                    .expressivePressScale(prevInteraction, pressedScale = 0.93f)
+                    .clip(prevShape)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.SkipPrevious,
+                        "Prev",
+                        modifier = Modifier.size(sideIconSize),
+                        tint = sideContentColor
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onPlayPause,
+                shape = playShape,
+                color = playContainerColor,
+                contentColor = playContentColor,
+                interactionSource = playInteraction,
+                modifier = Modifier
+                    .weight(playWeight)
+                    .fillMaxHeight()
+                    .expressivePressScale(playInteraction, pressedScale = 1.05f)
+                    .clip(playShape)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = when {
+                            isLoading -> 0
+                            isPlaying -> 1
+                            else -> 2
+                        },
+                        transitionSpec = {
+                            (scaleIn(SalvationMotion.buttonSpatialFloat(), initialScale = 0.65f) +
+                                fadeIn(SalvationMotion.buttonEffectsFloat())) togetherWith
+                                (scaleOut(SalvationMotion.buttonSpatialFloat(), targetScale = 0.65f) +
+                                    fadeOut(SalvationMotion.buttonEffectsFloat()))
+                        },
+                        label = "heroPlayIcon"
+                    ) { state ->
+                        when (state) {
+                            0 -> CircularProgressIndicator(
+                                modifier = Modifier.size(playIconSize * 0.88f),
+                                color = playContentColor,
+                                strokeWidth = 3.5.dp
+                            )
+                            1 -> Icon(
+                                painterResource(id = R.drawable.ic_pause),
+                                contentDescription = "Pause",
+                                tint = playContentColor,
+                                modifier = Modifier.size(playIconSize)
+                            )
+                            else -> Icon(
+                                painterResource(id = R.drawable.ic_play),
+                                contentDescription = "Play",
+                                tint = playContentColor,
+                                modifier = Modifier.size(playIconSize)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                onClick = onNext,
+                shape = nextShape,
+                color = sideContainerColor,
+                contentColor = sideContentColor,
+                interactionSource = nextInteraction,
+                modifier = Modifier
+                    .weight(nextWeight)
+                    .fillMaxHeight()
+                    .expressivePressScale(nextInteraction, pressedScale = 0.93f)
+                    .clip(nextShape)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        "Next",
+                        modifier = Modifier.size(sideIconSize),
+                        tint = sideContentColor
+                    )
+                }
             }
         }
     }
@@ -2808,12 +3137,20 @@ class MainActivity : BaseActivity() {
             // Прячем все фрагменты оверлей-контейнера, чтобы не перекрывать экран
             supportFragmentManager.fragments.forEach { frag ->
                 if (frag.id == R.id.container && frag.isVisible) {
+                    frag.exitTransition = com.google.android.material.transition.MaterialFadeThrough().apply {
+                        duration = 240L
+                    }
                     hide(frag)
                 }
             }
             // Показываем верхний экран целевой вкладки (если он был открыт)
             if (!nextStack.isNullOrEmpty()) {
-                supportFragmentManager.findFragmentByTag(nextStack.last())?.let { show(it) }
+                supportFragmentManager.findFragmentByTag(nextStack.last())?.let {
+                    it.enterTransition = com.google.android.material.transition.MaterialFadeThrough().apply {
+                        duration = 260L
+                    }
+                    show(it)
+                }
             }
         }
 
@@ -2833,15 +3170,15 @@ class MainActivity : BaseActivity() {
 
         supportFragmentManager.commit(allowStateLoss = true) {
             setReorderingAllowed(true)
-            frag.enterTransition = com.google.android.material.transition.MaterialSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, true).apply { duration = 300 }
-            frag.returnTransition = com.google.android.material.transition.MaterialSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, false).apply { duration = 300 }
+            frag.enterTransition = SalvationMotion.createExpressiveSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, true)
+            frag.returnTransition = SalvationMotion.createExpressiveSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, false)
 
             if (stack.isNotEmpty()) {
                 val prevTag = stack.last()
                 val prevFrag = supportFragmentManager.findFragmentByTag(prevTag)
                 if (prevFrag != null) {
-                    prevFrag.exitTransition = com.google.android.material.transition.MaterialSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, true).apply { duration = 300 }
-                    prevFrag.reenterTransition = com.google.android.material.transition.MaterialSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, false).apply { duration = 300 }
+                    prevFrag.exitTransition = SalvationMotion.createExpressiveSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, true)
+                    prevFrag.reenterTransition = SalvationMotion.createExpressiveSharedAxis(com.google.android.material.transition.MaterialSharedAxis.Z, false)
                     hide(prevFrag)
                 }
             }
@@ -3126,24 +3463,17 @@ class MainActivity : BaseActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 android.util.Log.d("SalvationLike", "Начинаем фоновую синхронизацию лайков...")
-                val api = org.akanework.gramophone.logic.api.NetworkClient.getApi(this@MainActivity)
+                val tracks = org.akanework.gramophone.logic.api.NetworkClient.fetchAllFavorites(this@MainActivity)
 
-                val response = api.getFavorites(skip = 0, limit = 10000).execute()
+                LikeCache.clear()
+                tracks.forEach { track ->
+                    LikeCache.add(track.id, track.sourceId, track.title, track.artist)
+                }
 
-                if (response.isSuccessful) {
-                    val tracks = response.body() ?: emptyList()
-                    LikeCache.clear()
-                    tracks.forEach { track ->
-                        LikeCache.add(track.id, track.sourceId, track.title, track.artist)
-                    }
+                android.util.Log.d("SalvationLike", "Синхронизация успешна! В кэш загружено ${LikeCache.likedTracks.size} ключей и ${LikeCache.likedSignatures.size} сигнатур для ${tracks.size} треков.")
 
-                    android.util.Log.d("SalvationLike", "Синхронизация успешна! В кэш загружено ${LikeCache.likedTracks.size} ключей и ${LikeCache.likedSignatures.size} сигнатур для ${tracks.size} треков.")
-
-                    withContext(Dispatchers.Main) {
-                        getPlayer()?.let { updatePlayerUI(it) }
-                    }
-                } else {
-                    android.util.Log.e("SalvationLike", "Ошибка синхронизации лайков: сервер вернул код ${response.code()}")
+                withContext(Dispatchers.Main) {
+                    getPlayer()?.let { updatePlayerUI(it) }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("SalvationLike", "Эксепшен при загрузке кэша лайков: ${e.message}", e)

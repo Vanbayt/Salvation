@@ -1,5 +1,10 @@
 package org.akanework.gramophone.ui.fragments
 
+import org.akanework.gramophone.ui.components.motion.ExpressiveButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveTextButton
+
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
@@ -8,7 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import org.akanework.gramophone.ui.components.motion.rememberStableKeys
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -178,12 +185,12 @@ fun PlaylistDetailScreen(
 
     val animatedBgTop by animateColorAsState(
         targetValue = dynamicColors?.fullPlayerGradientTop ?: MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        animationSpec = tween(500),
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.slowEffectsColor(),
         label = "playlistBgTop"
     )
     val animatedBgGlow by animateColorAsState(
         targetValue = dynamicColors?.fullPlayerSecondaryGlow ?: MaterialTheme.colorScheme.surfaceContainerLow,
-        animationSpec = tween(500),
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.slowEffectsColor(),
         label = "playlistBgGlow"
     )
 
@@ -465,12 +472,12 @@ fun PlaylistDetailScreen(
             title = { Text("Удалить плейлист?", fontWeight = FontWeight.Bold) },
             text = { Text("Это действие нельзя будет отменить.") },
             confirmButton = {
-                Button(
+                ExpressiveButton(
                     onClick = { showDeleteConfirmDialog = false; deletePlaylist() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) { Text("Удалить") }
             },
-            dismissButton = { TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("Отмена") } }
+            dismissButton = { ExpressiveTextButton(onClick = { showDeleteConfirmDialog = false }) { Text("Отмена") } }
         )
     }
 
@@ -489,7 +496,7 @@ fun PlaylistDetailScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                ExpressiveTextButton(onClick = {
                     if (editorUsername.isNotBlank()) {
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
@@ -635,28 +642,29 @@ fun PlaylistDetailScreen(
         if (isLoading) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         } else {
-            val firstVisibleIndex = remember { derivedStateOf { listState.firstVisibleItemIndex } }
-            val firstVisibleOffset = remember { derivedStateOf { listState.firstVisibleItemScrollOffset } }
-
-            val headerAlpha by animateFloatAsState(if (firstVisibleIndex.value > 0) 0f else (1f - (firstVisibleOffset.value / 600f)).coerceIn(0f, 1f))
-            val headerScale by animateFloatAsState(if (firstVisibleIndex.value > 0) 0.86f else (1f - (firstVisibleOffset.value / 1500f)).coerceIn(0.86f, 1f))
+            val trackKeys = rememberStableKeys(filteredTracks) { it.id }
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 260.dp)
             ) {
-                // 1. ШАПКА ПЛЕЙЛИСТА (КРУПНАЯ ОБЛОЖКА + ДИНАМИЧЕСКИЙ ГРАДИЕНТ)
-                item {
+                // 1. ШАПКА ПЛЕЙЛИСТА (120fps GPU parallax — ZERO recomposition on scroll!)
+                item(key = "playlist_hero_header") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 70.dp, start = 20.dp, end = 20.dp, bottom = 24.dp)
                             .graphicsLayer {
-                                alpha = headerAlpha
-                                scaleX = headerScale
-                                scaleY = headerScale
-                                translationY = firstVisibleOffset.value * 0.38f
+                                val idx = listState.firstVisibleItemIndex
+                                val off = listState.firstVisibleItemScrollOffset.toFloat()
+                                val p = if (idx > 0) 1f else (off / 600f).coerceIn(0f, 1f)
+                                val sp = if (idx > 0) 1f else (off / 1500f).coerceIn(0f, 1f)
+                                alpha = 1f - p
+                                val s = 1f - sp * 0.14f
+                                scaleX = s
+                                scaleY = s
+                                translationY = if (idx > 0) 0f else off * 0.36f
                             },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -780,12 +788,13 @@ fun PlaylistDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (isEditing) {
-                                Button(
+                                ExpressiveButton(
                                     onClick = { showAddTracksSheet = true },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp),
-                                    shape = RoundedCornerShape(18.dp),
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 11.dp,
                                     contentPadding = PaddingValues(horizontal = 8.dp)
                                 ) {
                                     Icon(painterResource(R.drawable.ic_add), contentDescription = null, modifier = Modifier.size(18.dp))
@@ -793,18 +802,20 @@ fun PlaylistDetailScreen(
                                     Text("Добавить треки", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
 
-                                FilledTonalIconButton(
+                                ExpressiveFilledTonalIconButton(
                                     onClick = { showAddEditorDialog = true },
                                     modifier = Modifier.size(52.dp),
-                                    shape = RoundedCornerShape(18.dp)
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 11.dp
                                 ) {
                                     Icon(painterResource(R.drawable.ic_person), contentDescription = "Соавтор", modifier = Modifier.size(20.dp))
                                 }
 
-                                FilledTonalIconButton(
+                                ExpressiveFilledTonalIconButton(
                                     onClick = { showDeleteConfirmDialog = true },
                                     modifier = Modifier.size(52.dp),
-                                    shape = RoundedCornerShape(18.dp),
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 11.dp,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.errorContainer,
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -814,12 +825,13 @@ fun PlaylistDetailScreen(
                                 }
                             } else {
                                 // 1. Главная акцентная кнопка «Слушать»
-                                Button(
+                                ExpressiveButton(
                                     onClick = { playTrackList(shuffle = false) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp),
-                                    shape = RoundedCornerShape(18.dp),
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 11.dp,
                                     contentPadding = PaddingValues(horizontal = 14.dp)
                                 ) {
                                     Icon(painterResource(R.drawable.ic_play), contentDescription = "Play", modifier = Modifier.size(20.dp))
@@ -834,10 +846,11 @@ fun PlaylistDetailScreen(
                                 }
 
                                 // 2. Компактная кнопка «Перемешать»
-                                FilledTonalIconButton(
+                                ExpressiveFilledTonalIconButton(
                                     onClick = { playTrackList(shuffle = true) },
                                     modifier = Modifier.size(52.dp),
-                                    shape = RoundedCornerShape(18.dp),
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 11.dp,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
@@ -846,7 +859,7 @@ fun PlaylistDetailScreen(
                                 }
 
                                 // 3. Кнопка «Скачать FLAC» / Индикатор FLAC
-                                FilledTonalIconButton(
+                                ExpressiveFilledTonalIconButton(
                                     onClick = {
                                         if (!isAllFlac && !isFlacDownloading) {
                                             org.akanework.gramophone.logic.lossless.FlacDownloadManager.downloadPlaylist(
@@ -859,7 +872,8 @@ fun PlaylistDetailScreen(
                                         showDownloadProgressSheet = true
                                     },
                                     modifier = Modifier.size(52.dp),
-                                    shape = RoundedCornerShape(18.dp),
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 11.dp,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = if (isAllFlac) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                                         contentColor = if (isAllFlac) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -932,10 +946,11 @@ fun PlaylistDetailScreen(
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     // Кнопка поиска
-                                    FilledTonalIconButton(
+                                    ExpressiveFilledTonalIconButton(
                                         onClick = { isSearchExpanded = !isSearchExpanded },
                                         modifier = Modifier.size(38.dp),
-                                        shape = CircleShape,
+                                        restingCorner = 19.dp,
+                                        pressedCorner = 10.dp,
                                         colors = if (isSearchExpanded || filterQuery.isNotEmpty()) IconButtonDefaults.filledTonalIconButtonColors(
                                             containerColor = MaterialTheme.colorScheme.primary,
                                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -945,20 +960,22 @@ fun PlaylistDetailScreen(
                                     }
 
                                     // Кнопка сортировки
-                                    FilledTonalIconButton(
+                                    ExpressiveFilledTonalIconButton(
                                         onClick = { showSortSheet = true },
                                         modifier = Modifier.size(38.dp),
-                                        shape = CircleShape
+                                        restingCorner = 19.dp,
+                                        pressedCorner = 10.dp
                                     ) {
                                         Icon(imageVector = Icons.AutoMirrored.Rounded.Sort, contentDescription = "Сортировка", modifier = Modifier.size(18.dp))
                                     }
 
                                     // Кнопка редактирования
                                     if (!isEditing) {
-                                        FilledTonalIconButton(
+                                        ExpressiveFilledTonalIconButton(
                                             onClick = { startEditing() },
                                             modifier = Modifier.size(38.dp),
-                                            shape = CircleShape
+                                            restingCorner = 19.dp,
+                                            pressedCorner = 10.dp
                                         ) {
                                             Icon(painterResource(R.drawable.ic_edit), contentDescription = "Редактировать", modifier = Modifier.size(18.dp))
                                         }
@@ -1002,7 +1019,7 @@ fun PlaylistDetailScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (filterQuery.isNotEmpty()) {
-                                            IconButton(
+                                            ExpressiveIconButton(
                                                 onClick = { filterQuery = "" },
                                                 modifier = Modifier.size(28.dp)
                                             ) {
@@ -1038,10 +1055,20 @@ fun PlaylistDetailScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(filteredTracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
+                    itemsIndexed(filteredTracks, key = { index, _ -> "pl_${trackKeys[index]}" }) { index, track ->
                         val isCurrentTrack = isTrackMatching(track, currentPlayingTrackId, currentPlayingTitle, currentPlayingArtist)
                         val isSelected = selectedTrackIds.contains(track.id)
                         val isBeingDragged = draggingIndex == index
+                        val dragScale = animateFloatAsState(
+                            targetValue = if (isBeingDragged) 1.03f else 1f,
+                            animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialFloat(),
+                            label = "plDragScale"
+                        )
+                        val dragElev by animateDpAsState(
+                            targetValue = if (isBeingDragged) 10.dp else 0.dp,
+                            animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialDp(),
+                            label = "plDragElev"
+                        )
 
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1051,7 +1078,17 @@ fun PlaylistDetailScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 3.dp)
-                                    .animateItem()
+                                    .graphicsLayer {
+                                        val s = dragScale.value
+                                        scaleX = s
+                                        scaleY = s
+                                        shadowElevation = dragElev.toPx()
+                                    }
+                                    .animateItem(
+                                        fadeInSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat(),
+                                        placementSpec = org.akanework.gramophone.ui.theme.SalvationMotion.defaultSpatialIntOffset(),
+                                        fadeOutSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat()
+                                    )
                             ) {
                                 EnhancedSongListItem(
                                     track = track,
@@ -1172,35 +1209,58 @@ fun PlaylistDetailScreen(
             )
         }
 
-        // ВЕРХНИЙ ТУЛБАР
-        Row(
+        // ВЕРХНИЙ ТУЛБАР С ПЛАВНЫМ ПОЯВЛЕНИЕМ ФОНА
+        val isScrolledPastHero by remember {
+            derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 300 }
+        }
+        val topBarBg by animateColorAsState(
+            targetValue = if (isScrolledPastHero) MaterialTheme.colorScheme.surface.copy(alpha = 0.94f) else Color.Transparent,
+            animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.defaultEffectsColor(),
+            label = "plTopBarBg"
+        )
+        Surface(
+            color = topBarBg,
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .align(Alignment.TopCenter)
         ) {
-            FilledTonalIconButton(
-                onClick = { if (isEditing) cancelEditing() else onBackClick() },
-                modifier = Modifier.size(46.dp),
-                shape = CircleShape
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isEditing) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Назад/Отмена",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            AnimatedVisibility(visible = isEditing, enter = fadeIn(), exit = fadeOut()) {
-                Button(
-                    onClick = { savePlaylistChanges() },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
+                org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
+                    onClick = { if (isEditing) cancelEditing() else onBackClick() },
+                    modifier = Modifier.size(46.dp),
+                    restingCorner = 23.dp,
+                    pressedCorner = 12.dp,
+                    pressedScale = 1.08f
                 ) {
-                    Text("Сохранить", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Icon(
+                        imageVector = if (isEditing) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Назад/Отмена",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isEditing,
+                    enter = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveFadeScaleIn(0.85f),
+                    exit = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveFadeScaleOut(0.85f)
+                ) {
+                    org.akanework.gramophone.ui.components.motion.ExpressiveButton(
+                        onClick = { savePlaylistChanges() },
+                        restingCorner = 24.dp,
+                        pressedCorner = 12.dp,
+                        pressedScale = 1.04f,
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
+                    ) {
+                        Text("Сохранить", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
                 }
             }
         }
@@ -1208,8 +1268,8 @@ fun PlaylistDetailScreen(
         // MULTI-SELECTION BOTTOM BAR
         AnimatedVisibility(
             visible = isSelectionMode,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveSlideUpIn(0.95f),
+            exit = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveSlideDownOut(0.95f),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             MultiSelectionBottomSheet(
@@ -1302,10 +1362,7 @@ fun AddTracksConstructorSheet(playlistId: Int, onTrackAdded: () -> Unit) {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             try {
-                val response = NetworkClient.getApi(context).getFavorites(0, 1000).execute()
-                if (response.isSuccessful) {
-                    favoriteTracks = response.body() ?: emptyList()
-                }
+                favoriteTracks = NetworkClient.fetchAllFavorites(context)
             } catch (e: Exception) {}
             withContext(Dispatchers.Main) { isLoading = false }
         }
@@ -1406,7 +1463,7 @@ fun AddTracksConstructorSheet(playlistId: Int, onTrackAdded: () -> Unit) {
                                 )
                             }
 
-                            FilledTonalIconButton(
+                            ExpressiveFilledTonalIconButton(
                                 onClick = {
                                     if (!isAlreadyAdded) {
                                         val trackIdInt = track.id.toIntOrNull()
@@ -1426,7 +1483,8 @@ fun AddTracksConstructorSheet(playlistId: Int, onTrackAdded: () -> Unit) {
                                         }
                                     }
                                 },
-                                shape = CircleShape,
+                                restingCorner = 20.dp,
+                                pressedCorner = 10.dp,
                                 modifier = Modifier.size(38.dp),
                                 colors = if (isAlreadyAdded) IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,

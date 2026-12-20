@@ -21,6 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveLikeButton
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import coil3.compose.AsyncImage
 import org.akanework.gramophone.logic.LikeCache
 import org.akanework.gramophone.logic.api.Track
@@ -125,7 +129,7 @@ fun DesktopSongTableRow(
             isCurrentTrack -> colors.primaryContainer.copy(alpha = 0.65f)
             else -> Color.Transparent
         },
-        animationSpec = tween(250),
+        animationSpec = SalvationMotion.fastEffectsColor(),
         label = "rowBg"
     )
 
@@ -133,7 +137,7 @@ fun DesktopSongTableRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onTrackClick),
+            .expressiveClickable(pressedScale = 0.985f, onClick = onTrackClick),
         shape = RoundedCornerShape(12.dp),
         color = animatedBg
     ) {
@@ -270,20 +274,18 @@ fun DesktopSongTableRow(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
+                ExpressiveLikeButton(
+                    isLiked = isLiked,
                     onClick = onLikeClick,
+                    iconSize = 18.dp,
+                    likedColor = colors.error,
+                    unlikedColor = colors.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Лайк",
-                        tint = if (isLiked) colors.error else colors.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                )
 
-                IconButton(
+                ExpressiveIconButton(
                     onClick = onMoreClick,
+                    pressedScale = 1.12f,
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(

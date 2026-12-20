@@ -1,8 +1,17 @@
 package org.akanework.gramophone.ui.components.library
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.akanework.gramophone.ui.components.motion.ExpressiveSwitch
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -53,6 +62,7 @@ fun LibrarySortBottomSheet(
     onDismiss: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState()
 ) {
+    val coroutineScope = rememberCoroutineScope()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -88,22 +98,33 @@ fun LibrarySortBottomSheet(
 
             LibrarySortOption.entries.forEach { option ->
                 val isSelected = option == selectedOption
+                val rowBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.4f),
+                    animationSpec = SalvationMotion.fastEffectsColor(),
+                    label = "sortRowBg"
+                )
+                val badgeBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    animationSpec = SalvationMotion.fastEffectsColor(),
+                    label = "sortBadgeBg"
+                )
 
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable {
+                        .expressiveClickable(pressedScale = 0.965f, enableHaptic = true) {
                             onOptionSelected(option)
-                            onDismiss()
+                            coroutineScope.launch {
+                                sheetState.hide()
+                                onDismiss()
+                            }
                         },
                     shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.4f)
-                    }
+                    color = rowBg
                 ) {
                     Row(
                         modifier = Modifier
@@ -120,10 +141,7 @@ fun LibrarySortBottomSheet(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    ),
+                                    .background(badgeBg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -149,8 +167,8 @@ fun LibrarySortBottomSheet(
 
                         AnimatedVisibility(
                             visible = isSelected,
-                            enter = fadeIn(),
-                            exit = fadeOut()
+                            enter = scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.5f) + fadeIn(SalvationMotion.fastEffectsFloat()),
+                            exit = scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.5f) + fadeOut(SalvationMotion.fastEffectsFloat())
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
@@ -170,17 +188,19 @@ fun LibrarySortBottomSheet(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val flacRowBg by animateColorAsState(
+                    targetValue = if (onlyFlac) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.4f),
+                    animationSpec = SalvationMotion.fastEffectsColor(),
+                    label = "flacRowBg"
+                )
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onOnlyFlacToggle(!onlyFlac) },
+                        .expressiveClickable(pressedScale = 0.97f, enableHaptic = true) { onOnlyFlacToggle(!onlyFlac) },
                     shape = RoundedCornerShape(16.dp),
-                    color = if (onlyFlac) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.4f)
-                    }
+                    color = flacRowBg
                 ) {
                     Row(
                         modifier = Modifier
@@ -230,7 +250,7 @@ fun LibrarySortBottomSheet(
                             }
                         }
 
-                        androidx.compose.material3.Switch(
+                        ExpressiveSwitch(
                             checked = onlyFlac,
                             onCheckedChange = { onOnlyFlacToggle(it) }
                         )

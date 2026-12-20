@@ -1,5 +1,11 @@
 package org.akanework.gramophone.ui.fragments
 
+import org.akanework.gramophone.ui.theme.SalvationMotion
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveTextButton
+
 import android.content.Intent
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
@@ -219,12 +225,12 @@ fun AlbumDetailScreen(
 
     val animatedBgTop by animateColorAsState(
         targetValue = dynamicColors?.fullPlayerGradientTop ?: MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        animationSpec = tween(500),
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.slowEffectsColor(),
         label = "albumBgTop"
     )
     val animatedBgGlow by animateColorAsState(
         targetValue = dynamicColors?.fullPlayerSecondaryGlow ?: MaterialTheme.colorScheme.surfaceContainerLow,
-        animationSpec = tween(500),
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.slowEffectsColor(),
         label = "albumBgGlow"
     )
 
@@ -537,12 +543,6 @@ fun AlbumDetailScreen(
         if (isLoading) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         } else {
-            val firstVisibleIndex = remember { derivedStateOf { listState.firstVisibleItemIndex } }
-            val firstVisibleOffset = remember { derivedStateOf { listState.firstVisibleItemScrollOffset } }
-
-            val headerAlpha by animateFloatAsState(if (firstVisibleIndex.value > 0) 0f else (1f - (firstVisibleOffset.value / 600f)).coerceIn(0f, 1f))
-            val headerScale by animateFloatAsState(if (firstVisibleIndex.value > 0) 0.86f else (1f - (firstVisibleOffset.value / 1500f)).coerceIn(0.86f, 1f))
-
             val loadedAlbum = album
 
             LazyColumn(
@@ -550,17 +550,22 @@ fun AlbumDetailScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 260.dp)
             ) {
-                // 1. ШАПКА АЛЬБОМА (КРУПНАЯ ОБЛОЖКА 250dp + ДИНАМИЧЕСКИЙ ГРАДИЕНТ)
+                // 1. ШАПКА АЛЬБОМА (120fps GPU parallax — ZERO recomposition on scroll!)
                 item(key = "album_hero_header") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 70.dp, start = 20.dp, end = 20.dp, bottom = 24.dp)
                             .graphicsLayer {
-                                alpha = headerAlpha
-                                scaleX = headerScale
-                                scaleY = headerScale
-                                translationY = firstVisibleOffset.value * 0.38f
+                                val idx = listState.firstVisibleItemIndex
+                                val off = listState.firstVisibleItemScrollOffset.toFloat()
+                                val p = if (idx > 0) 1f else (off / 600f).coerceIn(0f, 1f)
+                                val sp = if (idx > 0) 1f else (off / 1500f).coerceIn(0f, 1f)
+                                alpha = 1f - p
+                                val s = 1f - sp * 0.14f
+                                scaleX = s
+                                scaleY = s
+                                translationY = if (idx > 0) 0f else off * 0.36f
                             },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -654,10 +659,13 @@ fun AlbumDetailScreen(
                                 )
                             }
 
-                            FilledTonalIconButton(
+                            org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
                                 onClick = { toggleLike() },
                                 modifier = Modifier.size(36.dp),
-                                shape = CircleShape,
+                                restingCorner = 18.dp,
+                                pressedCorner = 10.dp,
+                                pressedScale = 1.12f,
+                                enableHaptic = true,
                                 colors = if (isLiked) IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.primary
@@ -680,12 +688,14 @@ fun AlbumDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             // 1. Главная акцентная кнопка «Слушать»
-                            Button(
+                            org.akanework.gramophone.ui.components.motion.ExpressiveButton(
                                 onClick = { playTrackList(shuffle = false) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                restingCorner = 18.dp,
+                                pressedCorner = 12.dp,
+                                pressedScale = 1.04f,
                                 contentPadding = PaddingValues(horizontal = 14.dp)
                             ) {
                                 Icon(painterResource(R.drawable.ic_play), contentDescription = "Play", modifier = Modifier.size(20.dp))
@@ -700,10 +710,13 @@ fun AlbumDetailScreen(
                             }
 
                             // 2. Компактная кнопка «Перемешать»
-                            FilledTonalIconButton(
+                            org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
                                 onClick = { playTrackList(shuffle = true) },
                                 modifier = Modifier.size(52.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                restingCorner = 18.dp,
+                                pressedCorner = 12.dp,
+                                pressedScale = 1.06f,
+                                enableHaptic = true,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                 )
@@ -712,7 +725,7 @@ fun AlbumDetailScreen(
                             }
 
                             // 3. Кнопка «Скачать FLAC» / Индикатор FLAC
-                            FilledTonalIconButton(
+                            org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
                                 onClick = {
                                     if (!isAllFlac && !isFlacDownloading) {
                                         org.akanework.gramophone.logic.lossless.FlacDownloadManager.downloadAlbum(
@@ -725,7 +738,10 @@ fun AlbumDetailScreen(
                                     showDownloadProgressSheet = true
                                 },
                                 modifier = Modifier.size(52.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                restingCorner = 18.dp,
+                                pressedCorner = 12.dp,
+                                pressedScale = 1.06f,
+                                enableHaptic = true,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = if (isAllFlac) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                                     contentColor = if (isAllFlac) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -769,10 +785,12 @@ fun AlbumDetailScreen(
 
                             // 4. Кнопка «Артист» (если есть)
                             loadedAlbum?.artistId?.let { aId ->
-                                FilledTonalIconButton(
+                                org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
                                     onClick = { activity?.startFragment(ArtistFragment.newInstance(aId)) },
                                     modifier = Modifier.size(52.dp),
-                                    shape = RoundedCornerShape(18.dp),
+                                    restingCorner = 18.dp,
+                                    pressedCorner = 12.dp,
+                                    pressedScale = 1.06f,
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
@@ -810,20 +828,30 @@ fun AlbumDetailScreen(
                                     val tabContainerColor by animateColorAsState(
                                         targetValue = if (isSelected) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-                                        animationSpec = tween(durationMillis = 200),
+                                        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(),
                                         label = "pillTabColor"
                                     )
                                     val tabContentColor by animateColorAsState(
                                         targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        animationSpec = tween(durationMillis = 200),
+                                        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsColor(),
                                         label = "pillTabTextColor"
+                                    )
+                                    val tabScale = animateFloatAsState(
+                                        targetValue = if (isSelected) 1.04f else 1f,
+                                        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialFloat(),
+                                        label = "albumTabScale"
                                     )
 
                                     Surface(
                                         shape = CircleShape,
                                         color = tabContainerColor,
                                         modifier = Modifier
+                                            .graphicsLayer {
+                                                val s = tabScale.value
+                                                scaleX = s
+                                                scaleY = s
+                                            }
                                             .clip(CircleShape)
                                             .clickable {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -860,10 +888,11 @@ fun AlbumDetailScreen(
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         // Кнопка поиска
-                                        FilledTonalIconButton(
+                                        ExpressiveFilledTonalIconButton(
                                             onClick = { isSearchExpanded = !isSearchExpanded },
                                             modifier = Modifier.size(38.dp),
-                                            shape = CircleShape,
+                                            restingCorner = 19.dp,
+                                            pressedCorner = 10.dp,
                                             colors = if (isSearchExpanded || filterQuery.isNotEmpty()) IconButtonDefaults.filledTonalIconButtonColors(
                                                 containerColor = MaterialTheme.colorScheme.primary,
                                                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -873,10 +902,11 @@ fun AlbumDetailScreen(
                                         }
 
                                         // Кнопка сортировки
-                                        FilledTonalIconButton(
+                                        ExpressiveFilledTonalIconButton(
                                             onClick = { showSortSheet = true },
                                             modifier = Modifier.size(38.dp),
-                                            shape = CircleShape
+                                            restingCorner = 19.dp,
+                                            pressedCorner = 10.dp
                                         ) {
                                             Icon(imageVector = Icons.AutoMirrored.Rounded.Sort, contentDescription = "Сортировка", modifier = Modifier.size(18.dp))
                                         }
@@ -884,7 +914,11 @@ fun AlbumDetailScreen(
                                 }
 
                                 // Анимированное поле поиска внутри контейнера
-                                AnimatedVisibility(visible = isSearchExpanded) {
+                                AnimatedVisibility(
+                                    visible = isSearchExpanded,
+                                    enter = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveExpandIn(),
+                                    exit = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveShrinkOut()
+                                ) {
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -919,7 +953,7 @@ fun AlbumDetailScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             if (filterQuery.isNotEmpty()) {
-                                                IconButton(
+                                                ExpressiveIconButton(
                                                     onClick = { filterQuery = "" },
                                                     modifier = Modifier.size(28.dp)
                                                 ) {
@@ -1009,7 +1043,11 @@ fun AlbumDetailScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 3.dp)
-                                            .animateItem()
+                                            .animateItem(
+                                                fadeInSpec = SalvationMotion.fastEffectsFloat(),
+                                                placementSpec = SalvationMotion.defaultSpatialIntOffset(),
+                                                fadeOutSpec = SalvationMotion.fastEffectsFloat()
+                                            )
                                     ) {
                                         EnhancedSongListItem(
                                             track = track,
@@ -1098,7 +1136,8 @@ fun AlbumDetailScreen(
         }
         val topBarBg by animateColorAsState(
             if (isScrolledPastHero) MaterialTheme.colorScheme.surface.copy(alpha = 0.94f) else Color.Transparent,
-            tween(250), label = "albumTopBarBg"
+            org.akanework.gramophone.ui.theme.SalvationMotion.defaultEffectsColor(),
+            label = "albumTopBarBg"
         )
 
         // ВЕРХНИЙ ТУЛБАР С ПЛАВНЫМ ПОЯВЛЕНИЕМ ЗАГОЛОВКА
@@ -1115,10 +1154,12 @@ fun AlbumDetailScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalIconButton(
+                org.akanework.gramophone.ui.components.motion.ExpressiveFilledTonalIconButton(
                     onClick = onBackClick,
                     modifier = Modifier.size(44.dp),
-                    shape = CircleShape,
+                    restingCorner = 22.dp,
+                    pressedCorner = 12.dp,
+                    pressedScale = 1.08f,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = if (isScrolledPastHero) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -1133,8 +1174,10 @@ fun AlbumDetailScreen(
 
                 AnimatedVisibility(
                     visible = isScrolledPastHero,
-                    enter = fadeIn(tween(250)) + slideInVertically(tween(250)) { -it / 2 },
-                    exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 2 },
+                    enter = fadeIn(org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat()) +
+                        slideInVertically(org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialIntOffset()) { -it / 2 },
+                    exit = fadeOut(org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat()) +
+                        slideOutVertically(org.akanework.gramophone.ui.theme.SalvationMotion.fastSpatialIntOffset()) { -it / 2 },
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = 12.dp)
@@ -1160,8 +1203,8 @@ fun AlbumDetailScreen(
         // MULTI-SELECTION BOTTOM BAR
         AnimatedVisibility(
             visible = isSelectionMode && selectedTabIndex == 0,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveSlideUpIn(0.95f),
+            exit = org.akanework.gramophone.ui.theme.SalvationMotion.expressiveSlideDownOut(0.95f),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             MultiSelectionBottomSheet(
@@ -1367,7 +1410,7 @@ fun AlbumRichInfoContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(18.dp)
-                        .animateContentSize()
+                        .animateContentSize(animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.defaultSpatialIntSize())
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1389,7 +1432,7 @@ fun AlbumRichInfoContent(
                         }
 
                         if (overviewText.length > 200) {
-                            TextButton(
+                            ExpressiveTextButton(
                                 onClick = { isOverviewExpanded = !isOverviewExpanded },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                             ) {
@@ -1638,7 +1681,7 @@ fun AlbumRichInfoContent(
             }
 
             // Кнопка поделиться альбомом
-            FilledTonalButton(
+            ExpressiveFilledTonalButton(
                 onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -1649,7 +1692,8 @@ fun AlbumRichInfoContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                shape = RoundedCornerShape(16.dp)
+                restingCorner = 16.dp,
+                pressedCorner = 10.dp
             ) {
                 Icon(painterResource(R.drawable.ic_share), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))

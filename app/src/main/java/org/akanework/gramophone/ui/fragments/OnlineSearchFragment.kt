@@ -6,11 +6,24 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveTextButton
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,6 +79,7 @@ import org.akanework.gramophone.logic.api.SearchResponse
 import org.akanework.gramophone.logic.api.Track
 import org.akanework.gramophone.ui.MainActivity
 import org.akanework.gramophone.ui.components.AnimatedListItem
+import org.akanework.gramophone.ui.components.ProvideInitialEntranceScope
 import org.akanework.gramophone.ui.components.PlayingEqIcon
 import retrofit2.Call
 import retrofit2.Callback
@@ -238,57 +252,56 @@ class OnlineSearchFragment : Fragment() {
             }
 
             // 3. FILTER CHIPS (Visible during search)
-            AnimatedVisibility(visible = searchQuery.isNotBlank() && searchResult != null) {
+            AnimatedVisibility(
+                visible = searchQuery.isNotBlank() && searchResult != null,
+                enter = SalvationMotion.expressiveExpandIn(),
+                exit = SalvationMotion.expressiveShrinkOut()
+            ) {
                 FilterChipsBar(
                     selectedIndex = selectedFilterIndex,
                     onSelect = { selectedFilterIndex = it }
                 )
             }
 
-            // 4. MAIN CONTENT AREA
-            if (searchQuery.isBlank()) {
-                // DISCOVERY MODE (Recent Items + Search History + Genre Categories)
-                DiscoveryContent(
-                    historyList = historyList,
-                    recentItems = recentItems,
-                    genres = genres,
-                    onHistoryClick = { query ->
-                        searchQuery = query
-                    },
-                    onRemoveHistoryItem = { query ->
-                        removeFromHistory(query)
-                        historyList = getHistory()
-                    },
-                    onClearAllHistory = {
-                        clearAllHistory()
-                        historyList = emptyList()
-                    },
-                    onGenreClick = { genre ->
-                        searchQuery = genre.query
-                    },
-                    onTrackClick = { track ->
-                        playTrack(track, listOf(track), "История")
-                    },
-                    onArtistClick = { artist ->
-                        openArtist(artist.id.toString())
-                    },
-                    onAlbumClick = { album ->
-                        openAlbum(album.id)
-                    }
-                )
-            } else {
-                // ACTIVE RESULTS MODE
-                val res = searchResult
-                if (res != null) {
-                    val tracks = res.tracks ?: emptyList()
-                    val artists = res.artists ?: emptyList()
-                    val albums = res.albums ?: emptyList()
-
-                    val isNoResults = tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && !isSearching
-
-                    if (isNoResults) {
-                        EmptyResultsView(searchQuery = searchQuery)
-                    } else {
+            // 4. MAIN CONTENT AREA with smooth M3 Expressive crossfade/scale
+            val searchMode = when {
+                searchQuery.isBlank() -> 0
+                searchResult != null && (searchResult?.tracks.isNullOrEmpty() && searchResult?.artists.isNullOrEmpty() && searchResult?.albums.isNullOrEmpty() && !isSearching) -> 1
+                searchResult != null -> 2
+                else -> 3
+            }
+            AnimatedContent(
+                targetState = searchMode,
+                transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.97f) },
+                label = "searchModeTransition",
+                modifier = Modifier.weight(1f)
+            ) { mode ->
+                ProvideInitialEntranceScope(key = mode) {
+                when (mode) {
+                    0 -> DiscoveryContent(
+                        historyList = historyList,
+                        recentItems = recentItems,
+                        genres = genres,
+                        onHistoryClick = { query -> searchQuery = query },
+                        onRemoveHistoryItem = { query ->
+                            removeFromHistory(query)
+                            historyList = getHistory()
+                        },
+                        onClearAllHistory = {
+                            clearAllHistory()
+                            historyList = emptyList()
+                        },
+                        onGenreClick = { genre -> searchQuery = genre.query },
+                        onTrackClick = { track -> playTrack(track, listOf(track), "История") },
+                        onArtistClick = { artist -> openArtist(artist.id.toString()) },
+                        onAlbumClick = { album -> openAlbum(album.id) }
+                    )
+                    1 -> EmptyResultsView(searchQuery = searchQuery)
+                    2 -> {
+                        val res = searchResult ?: return@ProvideInitialEntranceScope
+                        val tracks = res.tracks ?: emptyList()
+                        val artists = res.artists ?: emptyList()
+                        val albums = res.albums ?: emptyList()
                         SearchResultsList(
                             searchQuery = searchQuery,
                             filterIndex = selectedFilterIndex,
@@ -302,9 +315,7 @@ class OnlineSearchFragment : Fragment() {
                                 recentItems = HistoryManager.getHistory(context)
                                 playTrack(clickedTrack, tracks, "Поиск")
                             },
-                            onTrackMoreClick = { track ->
-                                selectedTrackForSheet = track
-                            },
+                            onTrackMoreClick = { track -> selectedTrackForSheet = track },
                             onArtistClick = { artist ->
                                 HistoryManager.saveToHistory(requireContext(), artist)
                                 recentItems = HistoryManager.getHistory(context)
@@ -317,6 +328,8 @@ class OnlineSearchFragment : Fragment() {
                             }
                         )
                     }
+                    else -> Box(modifier = Modifier.fillMaxSize())
+                }
                 }
             }
         }
@@ -423,9 +436,14 @@ class OnlineSearchFragment : Fragment() {
                         .focusRequester(focusRequester)
                 )
 
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(
+                AnimatedVisibility(
+                    visible = searchQuery.isNotEmpty(),
+                    enter = scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.5f) + fadeIn(SalvationMotion.fastEffectsFloat()),
+                    exit = scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.5f) + fadeOut(SalvationMotion.fastEffectsFloat())
+                ) {
+                    ExpressiveIconButton(
                         onClick = onClearClick,
+                        pressedScale = 1.12f,
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
@@ -461,22 +479,32 @@ class OnlineSearchFragment : Fragment() {
                 val tabContainerColor by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                    animationSpec = tween(durationMillis = 200),
+                    animationSpec = SalvationMotion.fastEffectsColor(),
                     label = "searchPillTabColor"
                 )
                 val tabContentColor by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(durationMillis = 200),
+                    animationSpec = SalvationMotion.fastEffectsColor(),
                     label = "searchPillTabTextColor"
+                )
+                val selectedScale = animateFloatAsState(
+                    targetValue = if (isSelected) 1.04f else 1f,
+                    animationSpec = SalvationMotion.fastSpatialFloat(),
+                    label = "searchTabScale"
                 )
 
                 Surface(
                     shape = CircleShape,
                     color = tabContainerColor,
                     modifier = Modifier
+                        .graphicsLayer {
+                            val s = selectedScale.value
+                            scaleX = s
+                            scaleY = s
+                        }
                         .clip(CircleShape)
-                        .clickable { onSelect(index) }
+                        .expressiveClickable(pressedScale = 0.92f) { onSelect(index) }
                 ) {
                     Text(
                         text = title,
@@ -494,11 +522,15 @@ class OnlineSearchFragment : Fragment() {
 
     @Composable
     private fun RecentArtistCard(artist: Artist, onClick: () -> Unit) {
+        val cardInteraction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.width(120.dp)
+            interactionSource = cardInteraction,
+            modifier = Modifier
+                .width(120.dp)
+                .expressivePressScale(cardInteraction, pressedScale = 0.95f)
         ) {
             Column(
                 modifier = Modifier
@@ -552,11 +584,15 @@ class OnlineSearchFragment : Fragment() {
 
     @Composable
     private fun RecentAlbumCard(album: Album, onClick: () -> Unit) {
+        val cardInteraction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.width(120.dp)
+            interactionSource = cardInteraction,
+            modifier = Modifier
+                .width(120.dp)
+                .expressivePressScale(cardInteraction, pressedScale = 0.95f)
         ) {
             Column(
                 modifier = Modifier
@@ -616,11 +652,15 @@ class OnlineSearchFragment : Fragment() {
 
     @Composable
     private fun RecentTrackCard(track: Track, onClick: () -> Unit) {
+        val cardInteraction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.width(120.dp)
+            interactionSource = cardInteraction,
+            modifier = Modifier
+                .width(120.dp)
+                .expressivePressScale(cardInteraction, pressedScale = 0.95f)
         ) {
             Column(
                 modifier = Modifier
@@ -731,7 +771,17 @@ class OnlineSearchFragment : Fragment() {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp)
                             ) {
-                                items(recentItems) { item ->
+                                itemsIndexed(
+                                    items = recentItems,
+                                    key = { idx, item ->
+                                        when (item) {
+                                            is Artist -> "rec_art_${item.id}_$idx"
+                                            is Album -> "rec_alb_${item.id}_$idx"
+                                            is Track -> "rec_trk_${item.id}_$idx"
+                                            else -> "rec_$idx"
+                                        }
+                                    }
+                                ) { _, item ->
                                     when (item) {
                                         is Artist -> RecentArtistCard(artist = item, onClick = { onArtistClick(item) })
                                         is Album -> RecentAlbumCard(album = item, onClick = { onAlbumClick(item) })
@@ -761,7 +811,7 @@ class OnlineSearchFragment : Fragment() {
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                TextButton(onClick = onClearAllHistory) {
+                                ExpressiveTextButton(onClick = onClearAllHistory) {
                                     Text(
                                         text = "Очистить",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -776,12 +826,15 @@ class OnlineSearchFragment : Fragment() {
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 historyList.forEach { query ->
+                                    val chipInteraction = remember { MutableInteractionSource() }
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f)),
                                         tonalElevation = 0.dp,
-                                        onClick = { onHistoryClick(query) }
+                                        interactionSource = chipInteraction,
+                                        onClick = { onHistoryClick(query) },
+                                        modifier = Modifier.expressivePressScale(chipInteraction, pressedScale = 0.94f)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -800,8 +853,9 @@ class OnlineSearchFragment : Fragment() {
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            IconButton(
+                                            ExpressiveIconButton(
                                                 onClick = { onRemoveHistoryItem(query) },
+                                                pressedScale = 1.18f,
                                                 modifier = Modifier.size(24.dp)
                                             ) {
                                                 Icon(
@@ -862,13 +916,17 @@ class OnlineSearchFragment : Fragment() {
         onClick: () -> Unit,
         modifier: Modifier = Modifier
     ) {
+        val genreInteraction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
-            modifier = modifier.height(76.dp),
+            modifier = modifier
+                .height(76.dp)
+                .expressivePressScale(genreInteraction, pressedScale = 0.95f),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)),
-            tonalElevation = 0.dp
+            tonalElevation = 0.dp,
+            interactionSource = genreInteraction
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1067,9 +1125,13 @@ class OnlineSearchFragment : Fragment() {
 
     @Composable
     private fun TopResultArtistCard(artist: Artist, onClick: () -> Unit) {
+        val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth(),
+            interactionSource = interaction,
+            modifier = Modifier
+                .fillMaxWidth()
+                .expressivePressScale(interaction, pressedScale = 0.965f),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
@@ -1156,9 +1218,13 @@ class OnlineSearchFragment : Fragment() {
         isPlaying: Boolean,
         onClick: () -> Unit
     ) {
+        val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth(),
+            interactionSource = interaction,
+            modifier = Modifier
+                .fillMaxWidth()
+                .expressivePressScale(interaction, pressedScale = 0.965f),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
@@ -1246,7 +1312,7 @@ class OnlineSearchFragment : Fragment() {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .width(96.dp)
-                .clickable { onClick() }
+                .expressiveClickable(pressedScale = 0.94f) { onClick() }
         ) {
             Surface(
                 shape = CircleShape,
@@ -1295,7 +1361,7 @@ class OnlineSearchFragment : Fragment() {
             modifier = Modifier
                 .width(150.dp)
                 .height(195.dp)
-                .clickable { onClick() },
+                .expressiveClickable(pressedScale = 0.95f) { onClick() },
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
@@ -1359,15 +1425,19 @@ class OnlineSearchFragment : Fragment() {
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
             },
-            animationSpec = tween(250),
+            animationSpec = SalvationMotion.fastEffectsColor(),
             label = "searchTrackBg"
         )
+        val rowInteraction = remember { MutableInteractionSource() }
 
         Surface(
             onClick = onClick,
+            interactionSource = rowInteraction,
             shape = RoundedCornerShape(18.dp),
             color = cardBgColor,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .expressivePressScale(rowInteraction, pressedScale = 0.97f)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1421,8 +1491,9 @@ class OnlineSearchFragment : Fragment() {
                         }
                     }
                 } else {
-                    IconButton(
+                    ExpressiveIconButton(
                         onClick = onMoreClick,
+                        pressedScale = 1.12f,
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
@@ -1591,11 +1662,15 @@ class OnlineSearchFragment : Fragment() {
         iconVector: androidx.compose.ui.graphics.vector.ImageVector? = null,
         onClick: () -> Unit
     ) {
+        val optInteraction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
+            interactionSource = optInteraction,
             shape = RoundedCornerShape(16.dp),
             color = Color.Transparent,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .expressivePressScale(optInteraction, pressedScale = 0.97f)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

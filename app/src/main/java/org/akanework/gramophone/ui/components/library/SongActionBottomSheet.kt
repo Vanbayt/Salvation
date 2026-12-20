@@ -2,6 +2,9 @@ package org.akanework.gramophone.ui.components.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +51,14 @@ fun SongActionBottomSheet(
     onStartRadio: (() -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    val dismissSmoothly: (() -> Unit) -> Unit = { afterDismiss ->
+        coroutineScope.launch {
+            sheetState.hide()
+            onDismiss()
+            afterDismiss()
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -158,8 +169,9 @@ fun SongActionBottomSheet(
                     iconRes = org.akanework.gramophone.R.drawable.ic_download,
                     title = "Загрузить в FLAC",
                     onClick = {
-                        onDismiss()
-                        org.akanework.gramophone.logic.lossless.FlacDownloadManager.downloadTrack(context, track.id, track.title)
+                        dismissSmoothly {
+                            org.akanework.gramophone.logic.lossless.FlacDownloadManager.downloadTrack(context, track.id, track.title)
+                        }
                     }
                 )
             }
@@ -168,28 +180,29 @@ fun SongActionBottomSheet(
                 icon = Icons.Rounded.Radio,
                 title = "Радио по треку",
                 onClick = {
-                    onDismiss()
-                    if (onStartRadio != null) {
-                        onStartRadio()
-                    } else {
-                        var ctx: android.content.Context? = context
-                        var mainAct: org.akanework.gramophone.ui.MainActivity? = null
-                        while (ctx is android.content.ContextWrapper) {
-                            if (ctx is org.akanework.gramophone.ui.MainActivity) {
-                                mainAct = ctx
-                                break
+                    dismissSmoothly {
+                        if (onStartRadio != null) {
+                            onStartRadio()
+                        } else {
+                            var ctx: android.content.Context? = context
+                            var mainAct: org.akanework.gramophone.ui.MainActivity? = null
+                            while (ctx is android.content.ContextWrapper) {
+                                if (ctx is org.akanework.gramophone.ui.MainActivity) {
+                                    mainAct = ctx
+                                    break
+                                }
+                                ctx = ctx.baseContext
                             }
-                            ctx = ctx.baseContext
+                            val player = mainAct?.getPlayer()
+                            org.akanework.gramophone.logic.utils.WaveManager.startTrackRadio(
+                                context,
+                                player,
+                                track.id,
+                                track.artist,
+                                track.title,
+                                track.cover
+                            )
                         }
-                        val player = mainAct?.getPlayer()
-                        org.akanework.gramophone.logic.utils.WaveManager.startTrackRadio(
-                            context,
-                            player,
-                            track.id,
-                            track.artist,
-                            track.title,
-                            track.cover
-                        )
                     }
                 }
             )
@@ -197,38 +210,26 @@ fun SongActionBottomSheet(
             SongActionItem(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 title = "Включить следующим",
-                onClick = {
-                    onDismiss()
-                    onPlayNext()
-                }
+                onClick = { dismissSmoothly(onPlayNext) }
             )
 
             SongActionItem(
                 icon = Icons.Rounded.PlayArrow,
                 title = "Добавить в очередь",
-                onClick = {
-                    onDismiss()
-                    onAddToQueue()
-                }
+                onClick = { dismissSmoothly(onAddToQueue) }
             )
 
             SongActionItem(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                 title = "Добавить в плейлист",
-                onClick = {
-                    onDismiss()
-                    onAddToPlaylist()
-                }
+                onClick = { dismissSmoothly(onAddToPlaylist) }
             )
 
             if (!track.artistId.isNullOrBlank()) {
                 SongActionItem(
                     icon = Icons.Rounded.Person,
                     title = "Перейти к исполнителю",
-                    onClick = {
-                        onDismiss()
-                        onGoToArtist()
-                    }
+                    onClick = { dismissSmoothly(onGoToArtist) }
                 )
             }
 
@@ -236,10 +237,7 @@ fun SongActionBottomSheet(
                 SongActionItem(
                     icon = Icons.Rounded.Album,
                     title = "Перейти к альбому",
-                    onClick = {
-                        onDismiss()
-                        onGoToAlbum()
-                    }
+                    onClick = { dismissSmoothly(onGoToAlbum) }
                 )
             }
         }
@@ -261,7 +259,7 @@ private fun SongActionItem(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .expressiveClickable(pressedScale = 0.965f, enableHaptic = true, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.4f)
     ) {

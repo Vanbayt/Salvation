@@ -1,20 +1,23 @@
 package org.akanework.gramophone.ui.components.library
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,12 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,16 +46,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import org.akanework.gramophone.logic.api.Track
+import org.akanework.gramophone.ui.components.motion.DynamicUniformRoundedShape
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveLikeButton
+import org.akanework.gramophone.ui.components.motion.expressiveCombinedClickable
+import org.akanework.gramophone.ui.theme.SalvationMotion
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -74,33 +83,27 @@ fun EnhancedSongListItem(
     onLikeClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    // 1. Анимированный морфинг карточки: 16.dp -> 50.dp (capsule-pill) при воспроизведении
-    val animatedCornerRadius by animateDpAsState(
+    val context = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+
+    // 1. Zero-allocation morphing card: 16.dp -> 50.dp (capsule-pill) when playing
+    val animatedCornerRadius = animateDpAsState(
         targetValue = if (isCurrentTrack) 50.dp else 16.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = SalvationMotion.defaultSpatialDp(),
         label = "itemCornerRadius"
     )
 
-    // 2. Анимированный морфинг обложки: 12.dp -> 50.dp (круг) при воспроизведении
-    val animatedCoverRadius by animateDpAsState(
+    // 2. Zero-allocation morphing cover: 12.dp -> 50.dp (circle) when playing
+    val animatedCoverRadius = animateDpAsState(
         targetValue = if (isCurrentTrack) 50.dp else 12.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = SalvationMotion.defaultSpatialDp(),
         label = "coverCornerRadius"
     )
 
-    // 3. Пружинящий микро-масштаб при выборе в Multi-Select режиме
-    val itemScale by animateFloatAsState(
+    // 3. Spring micro-scale in Multi-Select mode (read in graphicsLayer)
+    val itemScale = animateFloatAsState(
         targetValue = if (isSelected) 0.97f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = SalvationMotion.fastSpatialFloat(),
         label = "itemScale"
     )
 
@@ -113,7 +116,7 @@ fun EnhancedSongListItem(
 
     val animatedContainerColor by animateColorAsState(
         targetValue = targetContainerColor,
-        animationSpec = tween(durationMillis = 250),
+        animationSpec = SalvationMotion.fastEffectsColor(),
         label = "containerColor"
     )
 
@@ -122,12 +125,23 @@ fun EnhancedSongListItem(
         isCurrentTrack -> colors.onPrimaryContainer
         else -> colors.onSurface
     }
+    val animatedContentColor by animateColorAsState(
+        targetValue = targetContentColor,
+        animationSpec = SalvationMotion.fastEffectsColor(),
+        label = "contentColor"
+    )
 
-    val itemShape = remember(animatedCornerRadius) { RoundedCornerShape(animatedCornerRadius) }
-    val coverShape = remember(animatedCoverRadius) { RoundedCornerShape(animatedCoverRadius) }
+    val borderAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = SalvationMotion.fastEffectsFloat(),
+        label = "borderAlpha"
+    )
 
-    val borderModifier = if (isSelected) {
-        Modifier.border(width = 2.dp, color = colors.primary, shape = itemShape)
+    val itemShape = remember(animatedCornerRadius) { DynamicUniformRoundedShape(animatedCornerRadius) }
+    val coverShape = remember(animatedCoverRadius) { DynamicUniformRoundedShape(animatedCoverRadius) }
+
+    val borderModifier = if (borderAlpha > 0.01f) {
+        Modifier.border(width = 2.dp, color = colors.primary.copy(alpha = borderAlpha), shape = itemShape)
     } else {
         Modifier
     }
@@ -135,10 +149,17 @@ fun EnhancedSongListItem(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .scale(itemScale)
+            .graphicsLayer {
+                val s = itemScale.value
+                scaleX = s
+                scaleY = s
+            }
             .then(borderModifier)
             .clip(itemShape)
-            .combinedClickable(
+            .expressiveCombinedClickable(
+                pressedScale = 0.975f,
+                enableHaptic = true,
+                interactionSource = interactionSource,
                 onClick = onTrackClick,
                 onLongClick = onLongPress
             ),
@@ -151,70 +172,94 @@ fun EnhancedSongListItem(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Обложка трека / Индикатор Multi-Select
-            if (isSelectionMode && isSelected) {
+            // Cover / Multi-select animated badge
+            if (showCover || (isSelectionMode && isSelected)) {
                 Box(
-                    modifier = Modifier
-                        .size(coverSize)
-                        .clip(CircleShape)
-                        .background(colors.primary),
+                    modifier = Modifier.size(coverSize),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (selectionIndex != null && selectionIndex > 0) {
-                        Text(
-                            text = selectionIndex.toString(),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = colors.onPrimary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Selected",
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-            } else if (showCover) {
-                Box(
-                    modifier = Modifier
-                        .size(coverSize)
-                        .clip(coverShape)
-                        .background(colors.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val coverUrl = track.cover?.let {
-                        if (it.startsWith("/")) "http://185.196.41.31$it" else it
-                    }
-
-                    if (!coverUrl.isNullOrEmpty()) {
-                        AsyncImage(
-                            model = coverUrl,
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    // Анимированные волны эквалайзера рендерятся ТОЛЬКО если трек активен и играет!
-                    if (isCurrentTrack && isPlaying) {
+                    if (showCover) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.45f)),
+                                .clip(coverShape)
+                                .background(colors.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
-                            MiniEqualizerIndicator(
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            val coverUrl = remember(track.cover) {
+                                org.akanework.gramophone.logic.utils.CoverUtils.resolveCoverUrl(track.cover)
+                            }
+                            if (!coverUrl.isNullOrEmpty()) {
+                                val imageRequest = remember(coverUrl, context) {
+                                    ImageRequest.Builder(context)
+                                        .data(coverUrl)
+                                        .crossfade(220)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = imageRequest,
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isCurrentTrack && isPlaying && !(isSelectionMode && isSelected),
+                                enter = fadeIn(SalvationMotion.fastEffectsFloat()),
+                                exit = fadeOut(SalvationMotion.fastEffectsFloat())
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.45f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    MiniEqualizerIndicator(
+                                        tint = Color.White,
+                                        isPlaying = isPlaying,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isSelectionMode && isSelected,
+                        enter = scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.55f) +
+                            fadeIn(SalvationMotion.fastEffectsFloat()),
+                        exit = scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.55f) +
+                            fadeOut(SalvationMotion.fastEffectsFloat())
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(colors.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selectionIndex != null && selectionIndex > 0) {
+                                Text(
+                                    text = selectionIndex.toString(),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = colors.onPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -222,7 +267,7 @@ fun EnhancedSongListItem(
 
             Spacer(modifier = Modifier.width(14.dp))
 
-            // Текстовая информация о треке
+            // Track info
             val isLossless = org.akanework.gramophone.logic.lossless.LosslessStateManager.rememberIsTrackLossless(track.id, track.is_lossless)
             val isDownloaded = org.akanework.gramophone.logic.offline.OfflineStateManager.rememberIsTrackDownloaded(track.id)
 
@@ -240,14 +285,19 @@ fun EnhancedSongListItem(
                             fontWeight = if (isCurrentTrack) FontWeight.Bold else FontWeight.SemiBold,
                             fontSize = 15.sp
                         ),
-                        color = targetContentColor,
+                        color = animatedContentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
-                    // Бейдж скачанного трека
-                    if (isDownloaded) {
+                    AnimatedVisibility(
+                        visible = isDownloaded,
+                        enter = scaleIn(SalvationMotion.fastSpatialFloat(), initialScale = 0.5f) +
+                            fadeIn(SalvationMotion.fastEffectsFloat()),
+                        exit = scaleOut(SalvationMotion.fastSpatialFloat(), targetScale = 0.5f) +
+                            fadeOut(SalvationMotion.fastEffectsFloat())
+                    ) {
                         Surface(
                             shape = CircleShape,
                             color = if (isCurrentTrack) colors.onPrimaryContainer.copy(alpha = 0.15f) else colors.primaryContainer.copy(alpha = 0.75f),
@@ -264,7 +314,6 @@ fun EnhancedSongListItem(
                         }
                     }
 
-                    // Бейдж качества аудио (Lossless / FLAC)
                     if (isLossless) {
                         AudioQualityBadge(text = "FLAC")
                     }
@@ -279,7 +328,7 @@ fun EnhancedSongListItem(
                     Text(
                         text = track.artist,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                        color = if (isCurrentTrack) targetContentColor.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                        color = if (isCurrentTrack) animatedContentColor.copy(alpha = 0.8f) else colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -301,30 +350,28 @@ fun EnhancedSongListItem(
                 }
             }
 
-            // Кнопка Лайка (опционально)
+            // Like button with playful burst pop
             if (onLikeClick != null) {
-                IconButton(
+                ExpressiveLikeButton(
+                    isLiked = track.is_liked,
                     onClick = onLikeClick,
+                    iconSize = 20.dp,
+                    likedColor = colors.primary,
+                    unlikedColor = colors.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (track.is_liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Like",
-                        tint = if (track.is_liked) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                )
             }
 
-            // Кнопка контекстного меню
-            IconButton(
+            // Context menu button
+            ExpressiveIconButton(
                 onClick = onMoreClick,
+                pressedScale = 1.12f,
                 modifier = Modifier.size(38.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = "More Options",
-                    tint = if (isCurrentTrack) targetContentColor.copy(alpha = 0.85f) else colors.onSurfaceVariant,
+                    tint = if (isCurrentTrack) animatedContentColor.copy(alpha = 0.85f) else colors.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -354,42 +401,52 @@ fun AudioQualityBadge(
     }
 }
 
+/**
+ * GPU-only equalizer indicator: uses graphicsLayer { scaleY = ... } instead of fillMaxHeight()
+ * so animating bars cause ZERO measure/layout passes.
+ */
 @Composable
 fun MiniEqualizerIndicator(
     tint: Color = MaterialTheme.colorScheme.primary,
+    isPlaying: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "equalizer")
+    val barScales = if (isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "equalizer")
+        val b1 = infiniteTransition.animateFloat(
+            initialValue = 0.2f,
+            targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(450, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bar1"
+        )
+        val b2 = infiniteTransition.animateFloat(
+            initialValue = 0.82f,
+            targetValue = 0.28f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(380, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bar2"
+        )
+        val b3 = infiniteTransition.animateFloat(
+            initialValue = 0.3f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bar3"
+        )
+        Triple(b1, b2, b3)
+    } else {
+        null
+    }
 
-    val bar1Height by infiniteTransition.animateFloat(
-        initialValue = 0.2f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(450, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bar1"
-    )
-
-    val bar2Height by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 0.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(380, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bar2"
-    )
-
-    val bar3Height by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(520, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "bar3"
-    )
+    val bottomOrigin = remember { TransformOrigin(0.5f, 1f) }
+    val barShape = remember { RoundedCornerShape(2.dp) }
 
     Row(
         modifier = modifier,
@@ -399,22 +456,34 @@ fun MiniEqualizerIndicator(
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .fillMaxHeight(bar1Height)
-                .clip(RoundedCornerShape(2.dp))
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = barScales?.first?.value ?: 0.25f
+                    transformOrigin = bottomOrigin
+                }
+                .clip(barShape)
                 .background(tint)
         )
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .fillMaxHeight(bar2Height)
-                .clip(RoundedCornerShape(2.dp))
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = barScales?.second?.value ?: 0.45f
+                    transformOrigin = bottomOrigin
+                }
+                .clip(barShape)
                 .background(tint)
         )
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .fillMaxHeight(bar3Height)
-                .clip(RoundedCornerShape(2.dp))
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleY = barScales?.third?.value ?: 0.3f
+                    transformOrigin = bottomOrigin
+                }
+                .clip(barShape)
                 .background(tint)
         )
     }

@@ -13,7 +13,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.api.Playlist // <-- Вот он, наш Плейлист!
 
@@ -22,6 +26,7 @@ fun PlaylistCover(
     playlist: Playlist,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     Box(
         modifier = modifier
             .aspectRatio(1f) // Всегда квадратный
@@ -32,8 +37,11 @@ fun PlaylistCover(
         when {
             // 1. Есть кастомная обложка пользователя
             !playlist.coverUrl.isNullOrEmpty() -> {
+                val req = remember(playlist.coverUrl, context) {
+                    ImageRequest.Builder(context).data(playlist.coverUrl).crossfade(220).build()
+                }
                 AsyncImage(
-                    model = playlist.coverUrl,
+                    model = req,
                     contentDescription = playlist.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -45,22 +53,32 @@ fun PlaylistCover(
 
                 if (covers.size == 1) {
                     // Если только 1 трек - рисуем его на весь квадрат
+                    val req = remember(covers[0], context) {
+                        ImageRequest.Builder(context).data(covers[0]).crossfade(220).build()
+                    }
                     AsyncImage(
-                        model = covers[0],
+                        model = req,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     // Рисуем сетку 2x2
+                    val reqs = remember(covers, context) {
+                        List(4) { i ->
+                            covers.getOrNull(i)?.let { url ->
+                                ImageRequest.Builder(context).data(url).crossfade(220).build()
+                            }
+                        }
+                    }
                     Column(modifier = Modifier.fillMaxSize()) {
                         Row(modifier = Modifier.weight(1f)) {
-                            AsyncImage(model = covers[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
-                            AsyncImage(model = covers.getOrNull(1), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                            AsyncImage(model = reqs[0], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                            AsyncImage(model = reqs[1], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                         }
                         Row(modifier = Modifier.weight(1f)) {
-                            AsyncImage(model = covers.getOrNull(2), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
-                            AsyncImage(model = covers.getOrNull(3), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                            AsyncImage(model = reqs[2], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
+                            AsyncImage(model = reqs[3], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                 }

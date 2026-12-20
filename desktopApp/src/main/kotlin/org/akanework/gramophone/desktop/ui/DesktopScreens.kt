@@ -85,10 +85,9 @@ fun DesktopLibraryScreen(
                 try {
                     val api = DesktopNetworkClient.getApi()
                     
-                    // 1. Favorites Tracks
-                    val favResp = api.getFavorites(skip = 0, limit = 5000).execute()
-                    if (favResp.isSuccessful && favResp.body() != null) {
-                        val freshTracks = favResp.body()!!
+                    // 1. Favorites Tracks (paginated 200/page so full library >200 loads completely)
+                    val freshTracks = DesktopNetworkClient.fetchAllFavorites()
+                    if (freshTracks.isNotEmpty()) {
                         tracks = freshTracks
                         DesktopCacheManager.saveCachedTracks(freshTracks)
                     }

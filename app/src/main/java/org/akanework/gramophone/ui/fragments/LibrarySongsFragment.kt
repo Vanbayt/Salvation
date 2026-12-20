@@ -342,21 +342,17 @@ class LibrarySongsFragment : BaseFragment(true) {
     }
 
     private fun syncFullLibraryBackground() {
-        val safeContext = context ?: return
-        NetworkClient.getApi(safeContext)
-            .getFavorites(skip = 0, limit = 5000, query = null, sortMode = currentSortMode.param)
-            .enqueue(object : Callback<List<Track>> {
-                override fun onResponse(call: Call<List<Track>>, response: Response<List<Track>>) {
-                    if (response.isSuccessful) {
-                        response.body()?.let { allFavorites ->
-                            lifecycleScope.launch {
-                                LibraryCacheManager.saveFullPlaylist(safeContext, currentSortMode.param, allFavorites)
-                            }
-                        }
-                    }
+        val safeContext = context?.applicationContext ?: return
+        val sortParam = currentSortMode.param
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val allFavorites = NetworkClient.fetchAllFavorites(safeContext, query = null, sortMode = sortParam)
+                if (allFavorites.isNotEmpty()) {
+                    LibraryCacheManager.saveFullPlaylist(safeContext, sortParam, allFavorites)
                 }
-                override fun onFailure(call: Call<List<Track>>, t: Throwable) {}
-            })
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun playFullPlaylist(clickedTrack: Track?, shuffle: Boolean) {
@@ -376,13 +372,17 @@ class LibrarySongsFragment : BaseFragment(true) {
                     launchExoPlayer(clickedTrack ?: fallbackList.first(), fallbackList, shuffle)
                 }
                 Toast.makeText(safeContext, "Синхронизация...", Toast.LENGTH_SHORT).show()
-                NetworkClient.getApi(safeContext).getFavorites(0, 5000, null, currentSortMode.param).enqueue(object : Callback<List<Track>> {
-                    override fun onResponse(call: Call<List<Track>>, response: Response<List<Track>>) {
-                        isPreparingPlayback = false
-                        if (response.isSuccessful) response.body()?.let { launchExoPlayer(clickedTrack ?: it.first(), it, shuffle) }
+                val fetched = withContext(Dispatchers.IO) {
+                    try {
+                        NetworkClient.fetchAllFavorites(safeContext.applicationContext, query = null, sortMode = currentSortMode.param)
+                    } catch (_: Exception) {
+                        emptyList()
                     }
-                    override fun onFailure(call: Call<List<Track>>, t: Throwable) { isPreparingPlayback = false }
-                })
+                }
+                isPreparingPlayback = false
+                if (fetched.isNotEmpty() && isAdded) {
+                    launchExoPlayer(clickedTrack ?: fetched.first(), fetched, shuffle)
+                }
             }
         }
     }

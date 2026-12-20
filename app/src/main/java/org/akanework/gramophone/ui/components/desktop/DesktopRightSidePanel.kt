@@ -21,6 +21,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.expressiveClickable
+import org.akanework.gramophone.ui.theme.SalvationMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -137,11 +140,21 @@ fun DesktopRightSidePanel(
                 ) {
                     DesktopRightPanelTab.values().forEach { tab ->
                         val isSelected = selectedTab == tab
+                        val pillBg by androidx.compose.animation.animateColorAsState(
+                            targetValue = if (isSelected) colors.primary else Color.Transparent,
+                            animationSpec = SalvationMotion.fastEffectsColor(),
+                            label = "desktopTabBg"
+                        )
+                        val pillFg by androidx.compose.animation.animateColorAsState(
+                            targetValue = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
+                            animationSpec = SalvationMotion.fastEffectsColor(),
+                            label = "desktopTabFg"
+                        )
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (isSelected) colors.primary else Color.Transparent)
-                                .clickable {
+                                .background(pillBg)
+                                .expressiveClickable(pressedScale = 0.93f) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onTabSelected(tab)
                                 }
@@ -154,18 +167,19 @@ fun DesktopRightSidePanel(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 12.5.sp
                                 ),
-                                color = if (isSelected) colors.onPrimary else colors.onSurfaceVariant
+                                color = pillFg
                             )
                         }
                     }
                 }
 
                 // Close Button
-                IconButton(
+                ExpressiveIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onClose()
                     },
+                    pressedScale = 1.12f,
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
@@ -187,7 +201,7 @@ fun DesktopRightSidePanel(
             ) {
                 AnimatedContent(
                     targetState = selectedTab,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = { SalvationMotion.expressiveStateContentTransform(0.97f) },
                     label = "sidePanelTab"
                 ) { tab ->
                     when (tab) {

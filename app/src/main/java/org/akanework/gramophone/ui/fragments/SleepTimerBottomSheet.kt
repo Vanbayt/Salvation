@@ -10,7 +10,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -167,7 +166,7 @@ fun SleepTimerContent(
                     )
                 }
 
-                IconButton(onClick = onDismiss) {
+                org.akanework.gramophone.ui.components.motion.ExpressiveIconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Закрыть",
@@ -217,7 +216,7 @@ fun SleepTimerContent(
                             )
                         }
 
-                        Button(
+                        org.akanework.gramophone.ui.components.motion.ExpressiveButton(
                             onClick = {
                                 SleepTimerManager.cancelTimer()
                                 Toast.makeText(context, "Таймер сна отключен", Toast.LENGTH_SHORT).show()
@@ -226,7 +225,8 @@ fun SleepTimerContent(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            restingCorner = 16.dp,
+                            pressedCorner = 10.dp,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Icon(
@@ -331,15 +331,7 @@ fun SleepTimerContent(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Main Action Start Button
-            val interactionSource = remember { MutableInteractionSource() }
-            val isPressed by interactionSource.collectIsPressedAsState()
-            val scale by animateFloatAsState(
-                targetValue = if (isPressed) 0.96f else 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "ButtonScale"
-            )
-
-            Button(
+            org.akanework.gramophone.ui.components.motion.ExpressiveButton(
                 onClick = {
                     if (isEndOfTrackSelected) {
                         SleepTimerManager.startEndOfTrack(player) {
@@ -356,14 +348,14 @@ fun SleepTimerContent(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .scale(scale),
-                shape = RoundedCornerShape(20.dp),
+                    .height(56.dp),
+                restingCorner = 20.dp,
+                pressedCorner = 12.dp,
+                pressedScale = 1.03f,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                interactionSource = interactionSource
+                )
             ) {
                 Icon(
                     imageVector = if (isRunning) Icons.Rounded.RestartAlt else Icons.Rounded.PlayArrow,
@@ -394,20 +386,33 @@ fun ExpressiveFilterChip(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val isPressed by org.akanework.gramophone.ui.components.motion.rememberExpressivePressedState(
+        interactionSource,
+        minPressDurationMs = 145L
+    )
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.94f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed) 0.92f else if (selected) 1.03f else 1f,
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.buttonSpatialFloat(),
         label = "ChipScale"
+    )
+    val bgColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.buttonEffectsColor(),
+        label = "ChipBg"
+    )
+    val fgColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.buttonEffectsColor(),
+        label = "ChipFg"
     )
 
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .scale(scale)
-            .clickable(interactionSource = interactionSource, indication = null) { onClick() }
+        color = bgColor,
+        contentColor = fgColor,
+        interactionSource = interactionSource,
+        modifier = Modifier.scale(scale)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

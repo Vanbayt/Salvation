@@ -10,7 +10,10 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import org.akanework.gramophone.ui.components.motion.ExpressiveButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveIconButton
+import org.akanework.gramophone.ui.components.motion.ExpressiveTextButton
+import org.akanework.gramophone.ui.components.motion.expressivePressScale
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -270,7 +273,7 @@ fun AddToPlaylistScreen(trackId: Int, onDismiss: () -> Unit) {
                     )
                 }
 
-                IconButton(onClick = onDismiss) {
+                ExpressiveIconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Закрыть",
@@ -283,25 +286,20 @@ fun AddToPlaylistScreen(trackId: Int, onDismiss: () -> Unit) {
 
             // Action: Create New Playlist Card
             val createInteractionSource = remember { MutableInteractionSource() }
-            val isCreatePressed by createInteractionSource.collectIsPressedAsState()
-            val createScale by animateFloatAsState(
-                targetValue = if (isCreatePressed) 0.97f else 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                label = "CreateScale"
-            )
 
             Card(
+                onClick = {
+                    newPlaylistTitle = ""
+                    showCreateDialog = true
+                },
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
                 ),
+                interactionSource = createInteractionSource,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .scale(createScale)
-                    .clickable(interactionSource = createInteractionSource, indication = null) {
-                        newPlaylistTitle = ""
-                        showCreateDialog = true
-                    }
+                    .expressivePressScale(createInteractionSource, pressedScale = 0.97f)
             ) {
                 Row(
                     modifier = Modifier
@@ -370,31 +368,29 @@ fun AddToPlaylistScreen(trackId: Int, onDismiss: () -> Unit) {
                         .heightIn(max = 340.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(playlists) { playlist ->
+                    items(playlists, key = { it.id }) { playlist ->
                         val isAdding = addingToPlaylistId == playlist.id
                         val itemInteractionSource = remember { MutableInteractionSource() }
-                        val isItemPressed by itemInteractionSource.collectIsPressedAsState()
-                        val itemScale by animateFloatAsState(
-                            targetValue = if (isItemPressed) 0.97f else 1f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            label = "ItemScale"
+                        val cardBg by androidx.compose.animation.animateColorAsState(
+                            targetValue = if (isAdding) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            animationSpec = org.akanework.gramophone.ui.theme.SalvationMotion.buttonEffectsColor(),
+                            label = "ItemBg"
                         )
 
                         Card(
+                            onClick = { addTrack(playlist.id) },
+                            enabled = addingToPlaylistId == null,
                             shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isAdding) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                            ),
+                            colors = CardDefaults.cardColors(containerColor = cardBg),
+                            interactionSource = itemInteractionSource,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .scale(itemScale)
-                                .clickable(
-                                    interactionSource = itemInteractionSource,
-                                    indication = null,
-                                    enabled = addingToPlaylistId == null
-                                ) {
-                                    addTrack(playlist.id)
-                                }
+                                .animateItem(
+                                    fadeInSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat(),
+                                    placementSpec = org.akanework.gramophone.ui.theme.SalvationMotion.defaultSpatialIntOffset(),
+                                    fadeOutSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat()
+                                )
+                                .expressivePressScale(itemInteractionSource, pressedScale = 0.96f)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -487,10 +483,11 @@ fun AddToPlaylistScreen(trackId: Int, onDismiss: () -> Unit) {
                 }
             },
             confirmButton = {
-                Button(
+                ExpressiveButton(
                     onClick = { createAndAdd(newPlaylistTitle) },
                     enabled = newPlaylistTitle.trim().isNotEmpty() && !isCreating,
-                    shape = RoundedCornerShape(16.dp)
+                    restingCorner = 16.dp,
+                    pressedCorner = 10.dp
                 ) {
                     if (isCreating) {
                         CircularProgressIndicator(
@@ -504,10 +501,9 @@ fun AddToPlaylistScreen(trackId: Int, onDismiss: () -> Unit) {
                 }
             },
             dismissButton = {
-                TextButton(
+                ExpressiveTextButton(
                     onClick = { showCreateDialog = false },
-                    enabled = !isCreating,
-                    shape = RoundedCornerShape(16.dp)
+                    enabled = !isCreating
                 ) {
                     Text("Отмена")
                 }
