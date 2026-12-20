@@ -767,7 +767,7 @@ private fun QueueScreenContent(
                                         val s = scale.value
                                         scaleX = s
                                         scaleY = s
-                                        shadowElevation = dragElev.value.toPx()
+                                        shadowElevation = dragElev.value.coerceAtLeast(0.dp).toPx()
                                     },
                                     dragHandle = {
                                         Box(

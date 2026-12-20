@@ -78,37 +78,82 @@ fun DesktopRightSidePanel(
 
     var currentLyricsResult by remember { mutableStateOf<LyricsResult?>(null) }
     var isLyricsLoading by remember { mutableStateOf(false) }
+    var isLyricsTranslating by remember { mutableStateOf(false) }
     var selectedLyricsSource by remember { mutableStateOf(LyricsSource.ALL) }
+    var lyricsLoadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var lyricsRequestId by remember { mutableIntStateOf(0) }
+    val lyricsScope = rememberCoroutineScope()
 
-    fun loadLyrics(source: LyricsSource = selectedLyricsSource) {
+    fun loadLyrics(
+        source: LyricsSource = selectedLyricsSource,
+        forceRefresh: Boolean = false
+    ) {
         if (title.isBlank()) return
-        isLyricsLoading = true
-        val durationMs = curItem?.mediaMetadata?.durationMs ?: 0L
+        val durationMs = player?.duration?.takeIf { it > 0L } ?: (curItem?.mediaMetadata?.durationMs ?: 0L)
         val options = LrcUtils.LrcParserOptions(
             trim = true, multiLine = false,
             errorText = "Не удалось распарсить текст"
         )
 
-        CoroutineScope(Dispatchers.Main).launch {
-            val res = LyricsRepository.fetchLyrics(
-                context = mainActivity,
-                file = null,
-                mimeType = null,
-                sampleRate = 0,
-                metadata = null,
-                artist = artist,
-                title = title,
-                durationMs = durationMs,
-                preferredSource = source,
-                options = options
-            )
-            currentLyricsResult = res
-            isLyricsLoading = false
+        val myReqId = ++lyricsRequestId
+        lyricsLoadJob?.cancel()
+        isLyricsLoading = true
+        isLyricsTranslating = false
+
+        lyricsLoadJob = lyricsScope.launch {
+            try {
+                val res = LyricsRepository.fetchLyrics(
+                    context = mainActivity,
+                    file = null,
+                    mimeType = null,
+                    sampleRate = 0,
+                    metadata = null,
+                    artist = artist,
+                    title = title,
+                    durationMs = durationMs,
+                    preferredSource = source,
+                    options = options,
+                    includeTranslation = false,
+                    forceRefresh = forceRefresh
+                )
+                if (myReqId != lyricsRequestId) return@launch
+
+                currentLyricsResult = res
+                isLyricsLoading = false
+
+                if (res != null && LyricsRepository.needsRussianTranslation(res)) {
+                    isLyricsTranslating = true
+                    val translated = LyricsRepository.translateLyricsToRussian(
+                        context = mainActivity,
+                        result = res,
+                        artist = artist,
+                        title = title,
+                        durationMs = durationMs,
+                        preferredSource = source
+                    )
+                    if (myReqId == lyricsRequestId) {
+                        currentLyricsResult = translated
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (myReqId == lyricsRequestId) {
+                    isLyricsLoading = false
+                }
+            } finally {
+                if (myReqId == lyricsRequestId) {
+                    isLyricsTranslating = false
+                }
+            }
         }
     }
 
-    LaunchedEffect(title) {
+    LaunchedEffect(title, artist) {
+        lyricsRequestId++
+        lyricsLoadJob?.cancel()
         currentLyricsResult = null
+        isLyricsTranslating = false
         loadLyrics()
     }
 
@@ -213,12 +258,15 @@ fun DesktopRightSidePanel(
                                 isPlaying = isPlaying,
                                 lyricsResult = currentLyricsResult,
                                 isLoading = isLyricsLoading,
+                                isTranslating = isLyricsTranslating,
                                 currentPositionMs = currentPositionMs,
+                                selectedSource = selectedLyricsSource,
                                 onSeekTo = { pos -> player?.seekTo(pos) },
                                 onDismiss = onClose,
                                 onSourceSelected = { newSource ->
+                                    val shouldForce = newSource == selectedLyricsSource
                                     selectedLyricsSource = newSource
-                                    loadLyrics(newSource)
+                                    loadLyrics(newSource, forceRefresh = shouldForce)
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )

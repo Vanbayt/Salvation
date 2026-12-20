@@ -1082,7 +1082,7 @@ fun PlaylistDetailScreen(
                                         val s = dragScale.value
                                         scaleX = s
                                         scaleY = s
-                                        shadowElevation = dragElev.toPx()
+                                        shadowElevation = dragElev.coerceAtLeast(0.dp).toPx()
                                     }
                                     .animateItem(
                                         fadeInSpec = org.akanework.gramophone.ui.theme.SalvationMotion.fastEffectsFloat(),
